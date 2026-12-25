@@ -387,6 +387,28 @@
         (-> ring (.moveTo px py) (.lineTo qx qy)
             (.stroke #js {:width (max (/ 1 scale) (* 0.7 k)) :color (lineage-tint lin) :alpha (* 0.35 k) :cap "round"}))))))
 
+(defn- draw-family!
+  "A ring round every cluster whose birth is in `lit` (a family picked in
+  the tree), in view coordinates."
+  [cw roots lit {:keys [cx cy scale]}]
+  (when (seq lit)
+    (let [{:keys [n w h]} cw
+          ^ints born (:born cw) ^ints roots roots
+          ^doubles xs (:x cw) ^doubles ys (:y cw)
+          sx (js/Float64Array. n) sy (js/Float64Array. n) k (js/Int32Array. n)
+          ^js ring (get-in @!pixi [:layers :ring])]
+      (dotimes [i n]
+        (let [r (aget roots i)]
+          (when (contains? lit (aget born r))
+            (aset sx r (+ (aget sx r) (near cx (aget xs i) w)))
+            (aset sy r (+ (aget sy r) (near cy (aget ys i) h)))
+            (aset k r (inc (aget k r))))))
+      (dotimes [r n]
+        (let [m (aget k r)]
+          (when (>= m 2)
+            (-> ring (.circle (/ (aget sx r) m) (/ (aget sy r) m) (+ 12 (* 6 (js/Math.sqrt m))))
+                (.stroke #js {:width (/ 1.6 scale) :color 0xffffff :alpha 0.7}))))))))
+
 (defn- new-divisions
   "Divisions that finished since the last frame drew."
   [cw]
@@ -540,8 +562,9 @@
   sparks. `picked` is the index of a particle whose cluster to ring.
   `frames` is how many display frames went by. Returns the reactions
   that happened since the last call, as [tick x y burst]. `bonds` is
-  how to draw the bonds: :lines, :faint or :hidden."
-  [cw steps picked frames bonds glow? membranes?]
+  how to draw the bonds: :lines, :faint or :hidden. `lit` is a set of
+  births whose clusters get a ring (a family picked in the tree)."
+  [cw steps picked frames bonds glow? membranes? lit]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
     (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
       (let [^js wl (:world layers)
@@ -564,6 +587,7 @@
           (membrane/draw! cw v membranes? near roots divs)
           (draw-chem! cw v picked bonds glow?)
           (when-not cells? (draw-links! divs scale))
+          (draw-family! cw roots lit v)
           (doseq [[_ _ _ x y l] (new-divisions cw)]
             (spawn-birth-flash! x y l)))
         ;; the rings sent out by taps, faint and fading

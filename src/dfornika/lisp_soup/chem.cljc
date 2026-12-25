@@ -189,7 +189,7 @@
             :tie        0.004    ; how hard the tie holds them there
             :split      0.6      ; how hard they're pushed apart at the end
             ;; the family tree: births kept for drawing it
-            :fade       3600     ; ticks an extinct branch stays in the tree
+            :fade       2400     ; ticks an extinct branch stays in the tree
             :tree-max   1200}    ; most births kept
    :react  {:rate       0.35     ; slider: chance a touching reacting pair reacts, per tick
             :unstable   1.0      ; slider: how much bigger clusters strain and crack
@@ -297,7 +297,7 @@
         m (if (number? (:angle m)) m (assoc m :angle (rng/pick r start-angles)))]
     (lang/make-list (seq form) m)))
 
-(declare program cluster-roots)
+(declare program cluster-roots living-births)
 
 (defn- founders
   "The soup with a birth for each seed cluster: founders, with no parent."
@@ -901,14 +901,7 @@
     ;; the family tree, trimmed now and then
     (let [b @births
           b (if (zero? (mod tick 30))
-              (let [n (alength parent)
-                    roots (cluster-roots n parent)
-                    sizes (int-array n)
-                    _ (dotimes [i n] (let [q (aget roots i)] (aset sizes q (inc (aget sizes q)))))
-                    alive (-> (into #{} (keep (fn [i] (when (and (neg? (aget parent i)) (>= (aget sizes i) 2)
-                                                                 (>= (aget born i) 0))
-                                                        (aget born i))))
-                                    (range n))
+              (let [alive (-> (living-births {:n (alength parent) :parent parent :born born})
                               (into (keep :pb) (vals @jobs)))]
                 (prune-births b alive tick C))
               b)]
@@ -1039,6 +1032,18 @@
               r    (if (>= (aget root top) 0) (aget root top) top)]
           (doseq [q path] (aset root (int q) (int r))))))
     root))
+
+(defn living-births
+  "The births that have a living cluster (of two particles or more) now."
+  [{:keys [n ^ints parent ^ints born]}]
+  (let [n (long n)
+        roots (cluster-roots n parent)
+        sizes (int-array n)]
+    (dotimes [i n] (let [q (aget roots i)] (aset sizes q (inc (aget sizes q)))))
+    (into #{} (keep (fn [i] (when (and (neg? (aget parent i)) (>= (aget sizes i) 2)
+                                       (>= (aget born i) 0))
+                              (aget born i))))
+          (range n))))
 
 (defn- cluster-sizes
   "For each particle, how many particles its cluster has."
