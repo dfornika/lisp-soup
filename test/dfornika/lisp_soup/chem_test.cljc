@@ -124,3 +124,22 @@
       (is (pos? (:reacted w)))
       (is (true? (boolean (consistent? w))))
       (is (= (seq (:kind w)) (map chem/kind-of (:forms w)))))))
+
+(deftest springy-bonds
+  (testing "every particle carries a :stiff, and the soup keeps it as an array"
+    (let [w (chem/create 4 1.5 {:world {:particles 200 :area 150000}})]
+      (is (every? #(number? (:stiff (meta %))) (:forms w)))
+      (is (= (map #(chem/stiffness %) (:forms w)) (seq (:stiff w))))))
+  (testing "a stiff bond pulls back harder than a floppy one, and the
+            springiness slider softens both"
+    (let [pull (fn [st give]
+                 (let [w (-> (lone [['(do) nil] ['(eat) 0]])
+                             (assoc :stiff (double-array [0.5 st]))
+                             (assoc :x (double-array [300.0 320.0]))
+                             (assoc-in [:rules :bonds :give] give)
+                             (assoc-in [:rules :react :rate] 0.0))
+                       w1 (chem/step w)]
+                   ;; how fast the stretched child heads back toward its parent
+                   (- (aget (:vx w1) 1))))]
+      (is (> (pull 1.0 0.0) (pull 0.1 0.0) 0.0))
+      (is (> (pull 1.0 0.0) (pull 1.0 1.0) 0.0)))))

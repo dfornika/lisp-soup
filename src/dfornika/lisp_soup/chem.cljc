@@ -150,7 +150,9 @@
    :bonds  {:touch      10       ; how close two particles must be to bond
             :fuse       0.25     ; how strongly drawn they must be
             :length     11       ; a bond's rest length
-            :spring     0.06     ; how hard it pulls back to that
+            :spring     0.06     ; how hard the stiffest bond pulls back to that
+            :give       0.6      ; slider: springiness, 0 stiff to 1 soft, for every bond
+            :damp       0.08     ; how much a bond calms stretching and squashing
             :snap       2.2      ; slider: stretched past this many lengths, it snaps
             :decay      0.0006}  ; chance a bond lets go by itself each tick
    :code   {:budget     12       ; steps a cluster runs each tick
@@ -223,6 +225,34 @@
 
 (defn- wrap [x size] (let [m (mod x size)] (if (neg? m) (+ m size) m)))
 
+(defn- kind-stiffness
+  "How stiff a bond to a particle of kind `k` usually is: blocks of code
+  hold like rods, single actions dangle on tethers."
+  [k]
+  (let [s (nth kinds k)]
+    (cond (= 'do s) 0.8
+          ('#{if when} s) 0.6
+          (= 'rep s) 0.5
+          (= 'math s) 0.45
+          :else 0.3)))
+
+(defn stiffness
+  "How stiff the bond from this particle's form to its parent is, 0 to 1,
+  from its `:stiff` metadata (or its kind, if it has none)."
+  [form]
+  (let [v (:stiff (meta form))]
+    (if (number? v) (max 0.0 (min 1.0 (double v))) (kind-stiffness (kind-of form)))))
+
+(defn- with-stiffness
+  "`form` with a `:stiff` in its metadata, if it hadn't one: its kind's
+  usual stiffness, give or take."
+  [form r]
+  (if (number? (:stiff (meta form)))
+    form
+    (let [v (+ (kind-stiffness (kind-of form)) (* 0.5 (- (r) 0.5)))]
+      (lang/make-list (seq form)
+                      (assoc (meta form) :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 v)))) 100.0))))))
+
 (defn create
   "A new chemistry soup from `seed`, shaped like a screen `aspect`
   (width/height) wide, with `overrides` merged into the rules. Starts
@@ -265,7 +295,8 @@
          loose  (for [_ (range (- n (count placed)))]
                   {:form (rng/pick r form-pool) :parent nil
                    :x (* W (r)) :y (* H (r))})
-         all    (vec (concat placed loose))
+         rs-stiff (rng/stream seed 107)
+         all    (mapv #(update % :form with-stiffness rs-stiff) (concat placed loose))
          xs (double-array (map #(wrap (:x %) W) all))
          ys (double-array (map #(wrap (:y %) H) all))
          parent (int-array (map #(or (:parent %) -1) all))
@@ -285,6 +316,7 @@
       :heat (double-array n)
       :heading (double-array (map (fn [_] (* tau (r))) all))
       :forms (mapv :form all)
+      :stiff (double-array (map #(stiffness (:form %)) all))
       :kind (int-array (map #(kind-of (:form %)) all))
       :parent parent
       :children children
@@ -622,6 +654,12 @@
   (let [rules (:rules world)
         {:keys [strength force friction max-speed]} (:forces rules)
         {:keys [touch fuse length spring snap decay]} (:bonds rules)
+        give  (double (get-in rules [:bonds :give] 0.0))
+        damp  (double (get-in rules [:bonds :damp] 0.0))
+        ;; the springiness slider softens every bond; each bond's own
+        ;; stiffness (its child's :stiff) scales it again
+        spring (* (double spring) (- 1.0 (* 0.9 give)))
+        ^doubles stiff (or (:stiff world) (double-array n 0.5))
         heat-k (double (get-in rules [:forces :heat] 0.0))
         r     (rng/stream (:seed world) 104 tick)
         {:keys [carry push-back]} (:water rules)
@@ -635,6 +673,7 @@
         ^doubles m (or (:matrix world) (matrix (:table rules)))
         nk    (long (count kinds))
         ^doubles x0 (:x world) ^doubles y0 (:y world)
+        ^doubles v0x (:vx world) ^doubles v0y (:vy world)
         ^doubles vx (aclone ^doubles (:vx world))
         ^doubles vy (aclone ^doubles (:vy world))
         ^ints parent (aclone ^ints (:parent world))
@@ -726,16 +765,22 @@
                   dx (cond (> dx hw) (- dx w) (< dx (- hw)) (+ dx w) :else dx)
                   dy (- (aget y0 j) (aget y0 i))
                   dy (cond (> dy hh) (- dy h) (< dy (- hh)) (+ dy h) :else dy)
-                  d  (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))]
-              (if (or (> d (* snap length)) (< (r) (* decay (aget strain j) (+ 1.0 (* 4.0 (aget heat j))))))
+                  d  (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))
+                  st (aget stiff j)]
+              ;; a floppy tether stretches further before it snaps
+              (if (or (> d (* snap length (+ 1.0 (* 0.8 (- 1.0 st))))) (< (r) (* decay (aget strain j) (+ 1.0 (* 4.0 (aget heat j))))))
                 (do (aset parent j -1)
                     (vswap! children update i (fn [cs] (filterv #(not= j %) cs)))
                     (vswap! broken inc))
-                (let [k (* spring (- d length) (/ 1.0 d))]
-                  (aset vx j (- (aget vx j) (* k dx)))
-                  (aset vy j (- (aget vy j) (* k dy)))
-                  (aset vx i (+ (aget vx i) (* k dx)))
-                  (aset vy i (+ (aget vy i) (* k dy)))))))))
+                (let [ux (/ dx d) uy (/ dy d)
+                      ;; how fast the bond is stretching (last tick's speeds)
+                      sv (+ (* ux (- (aget v0x j) (aget v0x i)))
+                            (* uy (- (aget v0y j) (aget v0y i))))
+                      k (+ (* spring (+ 0.15 (* 0.85 st)) (- d length)) (* damp sv))]
+                  (aset vx j (- (aget vx j) (* k ux)))
+                  (aset vy j (- (aget vy j) (* k uy)))
+                  (aset vx i (+ (aget vx i) (* k ux)))
+                  (aset vy i (+ (aget vy i) (* k uy)))))))))
       ;; 2b. reactions between touching particles
       (react! {:r r :R R :reactions reactions :kind kind :heat heat :strain strain
                :near-kinds near-kinds :rx rx :nk nk :used used :forms forms :events events
