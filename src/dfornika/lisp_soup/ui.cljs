@@ -179,6 +179,10 @@
                :class (when (:tree? @state/app) "on")
                :title "The family tree of every cell that's copied"}
       "Tree"]
+     [:button {:on-click (fn [] (swap! state/app update :race? not) (state/refresh!))
+               :class (when (:race? @state/app) "on")
+               :title "The arms race: hunters' fang and tolerance against everyone else's shell and venom"}
+      "Race"]
      [:button {:on-click #(swap! state/app update :mode {:select :stir :stir :select})
                :class (when (= :stir (:mode @state/app)) "on")
                :title "Stir: drag to push the water, tap to send out a ripple"}
@@ -381,6 +385,46 @@
                        "Births will show here as cells copy.")])]]))})))
 
 ;; ---------------------------------------------------------------------
+;; The arms race
+
+(def ^:private race-series
+  ;; [index in a sample, label, colour]
+  [[3 "fang" "#ff5a4a"] [4 "tough" "#ffb04a"] [5 "shell" "#dfe6f2"] [6 "venom" "#b6ff3a"]])
+
+(defn- race-widget
+  "A small chart of the arms race over time: hunters' average fang and
+  venom tolerance against everyone else's average shell and venom,
+  sampled every second of soup time."
+  []
+  (let [race @state/race-snap
+        w 320 h 110 pad 4
+        top (max 0.1 (* 1.15 (reduce max 0 (for [s race [k] race-series] (nth s k)))))
+        m (count race)
+        x (fn [i] (+ pad (* (- w pad pad) (/ i (max 1 (dec m))))))
+        y (fn [v] (- h pad (* (- h pad pad) (/ v top))))
+        [_ nh np] (peek race)]
+    [:div.race-widget
+     [:div.tree-head
+      [:span.name "Arms race"]
+      [:span.facts (if (seq race) (str nh " hunter cells, " np " others") "")]
+      [:button.close {:on-click #(swap! state/app assoc :race? false)} "×"]]
+     (if (< m 2)
+       [:div.tree-foot "The race is drawn once the soup has run a few seconds."]
+       [:svg.race {:view-box (str "0 0 " w " " h) :preserve-aspect-ratio "none"}
+        [:line {:x1 pad :x2 (- w pad) :y1 (y 0) :y2 (y 0) :stroke "#2a2d45" :stroke-width 1}]
+        (for [[k label colour] race-series]
+          ^{:key label}
+          [:polyline {:fill "none" :stroke colour :stroke-width 1.6 :stroke-linejoin "round"
+                      :vector-effect "non-scaling-stroke"
+                      :points (apply str (interpose " " (map-indexed (fn [i s] (str (x i) "," (y (nth s k)))) race)))}])])
+     [:div.race-legend
+      (for [[k label colour] race-series]
+        ^{:key label}
+        [:span [:i {:style {:background colour}}] label " "
+         (when (seq race) (.toFixed (js/Number. (nth (peek race) k)) 2))])
+      [:span.muted (str "top " (.toFixed (js/Number. top) 2))]]]))
+
+;; ---------------------------------------------------------------------
 ;; The panel
 
 (defn- code-view [program]
@@ -555,6 +599,13 @@
     [:code ":stay"] " on the program's root says; copies drift it, so
     colonies can evolve. Biting where a link holds a cell cuts the
     tether."]
+   [:p "The arms race: every particle carries a fang, a shell, venom and
+    toughness, and a cell has the average of its particles'. A bite lands more often the sharper the fang
+    is than the shell; venom stings whoever eats it, unless they're
+    tough. Every trait costs energy to keep, and copies drift them, so
+    they rise when they're needed and fade when they're not. Shells show
+    as pale, thick rims, fangs as red glows on bites, venom as an acid
+    green glow. Race charts it over time."]
    [:p "Cells draws each cluster of three or more as one soft cell with
     an opal rim; a reaction makes nearby cells swell for a moment."]
    [:p "Tap a cluster to read its code."]])
@@ -608,6 +659,7 @@
    [:div.stage-wrap
     [stage]
     [toolbar]
-    (when (:tree? @state/app) [tree-widget])]
+    (when (:tree? @state/app) [tree-widget])
+    (when (:race? @state/app) [race-widget])]
    (when (:panel? @state/app)
      [panel])])

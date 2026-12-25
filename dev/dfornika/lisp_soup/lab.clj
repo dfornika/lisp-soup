@@ -47,8 +47,11 @@
                      tick bonds loose biggest (or reacted 0) speed energy (:copies w 0)
                      (count (chem/dividing w)) (count (:births w))
                      (pr-str (lineages w))))
-    (println (format "             bitten %5d  grafted %4d  cut %4d  %s"
-                     (:bitten w 0) (:grafted w 0) (:cut w 0) (pr-str (colonies w))))))
+    (println (format "             bitten %5d  grafted %4d  cut %4d  blocked %5d  stung %5d  %s"
+                     (:bitten w 0) (:grafted w 0) (:cut w 0) (:blocked w 0) (:stung w 0) (pr-str (colonies w))))
+    (when-let [[_ nh np f t sh v] (peek (:race w))]
+      (println (format "             race: %3d hunters fang %.2f tough %.2f | %3d prey shell %.2f venom %.2f"
+                       nh f t np sh v)))))
 
 (defn -main [& [ticks seed overrides]]
   (let [ticks (Long/parseLong (or ticks "3000"))

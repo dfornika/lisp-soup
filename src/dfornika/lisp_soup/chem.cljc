@@ -197,13 +197,19 @@
             :split      0.6      ; how hard they're pushed apart at the end
             :link-cost  1.0      ; energy a daughter staying tethered costs (for its link)
             ;; biting: `bite` takes one piece of a neighbour of another lineage
-            :bite-rate  0.08     ; chance a bite that runs is tried, each tick
+            :bite-rate  0.15     ; chance a bite that runs is tried, each tick
             :bite-reach 16       ; how close the prey must be
             :bite-cost  0.15     ; energy each try costs
             :bite-size  3        ; a branch this small (or a whole cluster) goes in one bite; else just a tip
             :bite-gain  0.5      ; energy the biter gets per particle digested
             :graft      0.15     ; chance an intact branch is grafted on whole, not digested
             :digest-heat 2.0     ; heat a digested particle gets (it can't bond till it cools)
+            ;; the arms race: traits every particle carries (see `trait-keys`)
+            :trait-step 0.12     ; how far a trait can drift when copied
+            :upkeep     0.0003   ; energy per particle per tick, per unit of all traits
+            :shell-slow 0.6      ; how much a full shell slows swimming
+            :bite-edge  2.0      ; how much fang beyond shell raises a bite's chance (from 50%)
+            :sting      2.0      ; energy a biter loses per particle of full venom it eats
             ;; the family tree: births kept for drawing it
             :fade       2400     ; ticks an extinct branch stays in the tree
             :tree-max   1200}    ; most births kept
@@ -303,6 +309,12 @@
   others: mostly straight on, often a turn, now and then a sharp one."
   [180 180 180 150 -150 150 -150 120 -120 90 -90])
 
+(def trait-keys
+  "The arms-race traits every particle carries, four to a particle in
+  the soup's :traits array, in this order. A cell's traits are the
+  average of its particles'."
+  [:fang :shell :venom :tough])
+
 (defn- with-shape
   "`form` with a `:stiff` and an `:angle` in its metadata, if it hadn't
   them: its kind's usual stiffness, give or take, and an angle in 30
@@ -318,10 +330,11 @@
         ;; often a daughter stays tethered to its parent as a colony
         m (if (or (number? (:stay m)) (not (#{'do 'if 'when 'rep 'link} (nth kinds (kind-of form)))))
             m
-            (assoc m :stay (if (< (r) 0.5) 0.0 (/ (Math/round (* 100.0 (* 0.5 (r)))) 100.0))))]
+            (assoc m :stay (if (< (r) 0.5) 0.0 (/ (Math/round (* 100.0 (* 0.5 (r)))) 100.0))))
+        ]
     (lang/make-list (seq form) m)))
 
-(declare program cluster-roots living-births cell-roots)
+(declare program cluster-roots living-births cell-roots cell-traits race-sample)
 
 (defn- founders
   "The soup with a birth for each seed cluster: founders, with no parent."
@@ -402,6 +415,13 @@
       ;; copying: each seed cluster starts a lineage; loose particles
       ;; belong to none until they're copied into one
       :lin (int-array (map #(or (:lin %) 0) all))
+      ;; arms-race traits: each seed cluster gets its own, mostly low;
+      ;; loose particles carry none
+      :traits (let [rt (rng/stream seed 108)
+                    by-lin (into {} (for [l (distinct (keep :lin all))]
+                                      [l (vec (for [_ trait-keys]
+                                                (if (< (rt) 0.5) 0.0 (/ (Math/round (* 100.0 (* 0.3 (rt)))) 100.0))))]))]
+                (double-array (mapcat #(if-let [l (:lin %)] (by-lin l) [0.0 0.0 0.0 0.0]) all)))
       :gen (int-array n)
       ;; every individual is a birth: the seed clusters are the first,
       ;; founders with no parent (birth id = lineage - 1), and every
@@ -503,7 +523,7 @@
   whose form it is. `ctx` holds the arrays to change."
   [{:keys [forms children ^ints parent ^doubles xs ^doubles ys ^doubles vx ^doubles vy
            ^doubles energy ^doubles glow ^doubles heading swirls light senses acts copiers biters
-           w h tick C]} root]
+           shell w h tick C]} root]
   (let [steps (volatile! (:budget C))
         num   (fn [v] (if (number? v) v 0))
         clamp (fn [x lo hi] (max lo (min hi x)))]
@@ -560,7 +580,8 @@
                                      [ux uy] (facing xs ys parent children heading w h i)
                                      ;; and waves side to side as it goes
                                      wv (* (:wave C) k (Math/sin (+ (* (:wave-speed C) tick) (* 1.7 i))))
-                                     t  (* (:thrust C) k)]
+                                     ;; a shell weighs it down
+                                     t  (* (:thrust C) k (- 1.0 (* (double (:shell-slow C 0.0)) (if shell (aget ^doubles shell i) 0.0))))]
                                  (push! i (- (* t ux) (* wv uy)) (+ (* t uy) (* wv ux)))
                                  (aset energy i (double (max 0.0 (- e (* (:swim-cost C) k)))))
                                  k)
@@ -770,7 +791,7 @@
   [{:keys [r C tick copiers jobs ^ints parent children forms ^ints kind ^doubles energy
            ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^doubles stiff w h
            ^ints lin ^ints gen ^ints born births next-birth next-lin touch2 ^doubles bends
-           copies divisions]
+           copies divisions traits ^doubles carried]
     :as ctx}]
   (let [C C
         cost (double (:copy-cost C))
@@ -898,7 +919,14 @@
                              (doseq [q (members root)] (aset born (int q) (int id)))
                              id)))]
                 (vswap! jobs assoc c {:plan (let [pl (copy-plan program r C)] (if (< (count pl) 2) [] pl)) :got [] :wait 0 :start tick :slip? false
-                                      :program program :lin l :gen (inc (aget gen root)) :pb pb})))))
+                                      :program program :lin l :gen (inc (aget gen root)) :pb pb
+                                      ;; the copy's traits: its parent's cell's, each
+                                      ;; drifted a little
+                                      :traits (let [step (double (:trait-step C 0.12))]
+                                                (mapv (fn [k] (let [^doubles a (get traits k)
+                                                                    v (+ (if a (aget a c) 0.0) (* step (- (r) 0.5)))]
+                                                                (/ (Math/round (* 1000.0 (max 0.0 (min 1.0 v)))) 1000.0)))
+                                                      trait-keys))})))))
         ;; work on it
         (when-let [{:keys [plan got wait] jl :lin jg :gen :as job} (get @jobs c)]
           (let [s (count got)]
@@ -939,6 +967,8 @@
                           (aset bends q (double (bend form))))
                         (aset lin q (int jl))
                         (aset gen q (int jg))
+                        (when carried
+                          (dotimes [k 4] (aset carried (+ k (* 4 q)) (double (nth (:traits job) k 0.0)))))
                         (aset born q -1)
                         (vswap! claimed conj q)
                         (vswap! jobs update c assoc :got (conj got q) :wait 0 :slip? (< (r) (double (:slip C)))))
@@ -1021,7 +1051,7 @@
   lineage, code and all. Returns what happened."
   [{:keys [r C tick biters jobs ^ints parent children forms ^ints kind ^doubles energy
            ^doubles heat ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy w h
-           ^ints lin ^ints gen ^ints born]
+           ^ints lin ^ints gen ^ints born traits ^doubles carried]
     :as ctx}]
   (let [C C
         link-k (long (kind-index 'link))
@@ -1030,6 +1060,11 @@
         bitten (volatile! 0)
         grafted (volatile! 0)
         cut (volatile! 0)
+        blocked (volatile! 0)
+        stung (volatile! 0)
+        zero (double-array (alength parent))
+        ^doubles fang (or (:fang traits) zero) ^doubles shell (or (:shell traits) zero)
+        ^doubles venom (or (:venom traits) zero) ^doubles tough (or (:tough traits) zero)
         cost (double (:bite-cost C))
         members (fn [q] (cluster {:children @children} q))
         detach! (fn [q]
@@ -1043,7 +1078,14 @@
           (aset energy i (- (aget energy i) cost))
           (let [own (root-of* parent i)]
             (when-let [q (nearest-prey ctx parent claimed i own (double (:bite-reach C)))]
+              (if (>= (r) (max 0.03 (min 0.97 (+ 0.5 (* (double (:bite-edge C 2.0))
+                                                         (- (aget fang i) (aget shell (int q))))))))
+                ;; its shell turns the bite
+                (do (vswap! blocked inc)
+                    (vswap! bites conj [tick (aget x0 q) (aget y0 q) :blocked]))
               (let [q (int q)
+                    ;; the prey's venom, before it's taken apart
+                    sting (* (aget venom q) (- 1.0 (aget tough i)))
                     small (long (:bite-size C))
                     whole (members (root-of* parent q))
                     sub (members q)
@@ -1081,7 +1123,11 @@
                     (doseq [k piece]
                       (aset lin (int k) (aget lin own))
                       (aset gen (int k) (aget gen own))
-                      (aset born (int k) (aget born own)))
+                      (aset born (int k) (aget born own))
+                      ;; it takes on the biter's traits too
+                      (when carried
+                        (dotimes [t 4]
+                          (aset carried (+ t (* 4 (int k))) (aget carried (+ t (* 4 i)))))))
                     (vswap! grafted inc)
                     (vswap! bites conj [tick (aget x0 p0) (aget y0 p0) :graft]))
 
@@ -1096,14 +1142,26 @@
                         (vswap! children assoc k [])
                         (aset parent k -1)
                         (aset energy k (* 0.5 (aget energy k)))
+                        ;; digested: what it was is gone, its lineage too
+                        (when carried (dotimes [t 4] (aset carried (+ t (* 4 k)) 0.0)))
+                        (aset lin k 0)
+                        (aset born k -1)
                         (aset heat k (max (aget heat k) (double (:digest-heat C))))
                         ;; the bits scatter a little
                         (aset vx k (+ (aget vx k) (- (r) 0.5)))
                         (aset vy k (+ (aget vy k) (- (r) 0.5)))))
                     (aset energy i (min (double (:cap C)) (+ (aget energy i) gain)))
                     (vswap! bitten + (count piece))
-                    (vswap! bites conj [tick (aget x0 p0) (aget y0 p0) :digest])))))))))
-    {:bites @bites :bitten @bitten :grafted @grafted :cut @cut}))
+                    (vswap! bites conj [tick (aget x0 p0) (aget y0 p0) :digest])
+                    ;; a venomous meal stings: the biter loses energy, and
+                    ;; may lose the limb it bit with
+                    (when (> sting 0.01)
+                      (aset energy i (max 0.0 (- (aget energy i) (* (double (:sting C 2.0)) sting (count piece)))))
+                      (vswap! stung inc)
+                      (when (< (r) sting)
+                        (detach! i))
+                      (vswap! bites conj [tick (aget x0 i) (aget y0 i) :stung])))))))))))
+    {:bites @bites :bitten @bitten :grafted @grafted :cut @cut :blocked @blocked :stung @stung}))
 
 ;; ---------------------------------------------------------------------
 ;; Angles: bonds keep to their particles' angles
@@ -1252,6 +1310,54 @@
               r (if (>= (aget out top) 0) (aget out top) top)]
           (doseq [q path] (aset out (int q) (int r))))))
     out))
+
+(defn cell-traits
+  "Each particle's arms-race traits as its cell has them, the average of
+  what the cell's particles carry (`carried`, four to a particle):
+  {:cells (cell roots) :fang :shell :venom :tough}, each an array by
+  particle."
+  [n parent kind ^doubles carried]
+  (let [n (long n)
+        ^ints cells (cell-roots n parent kind)
+        ^doubles sums (double-array (* 4 n))
+        ^ints counts (int-array n)
+        arrs (mapv (fn [_] (double-array n)) trait-keys)]
+    (when carried
+      (dotimes [i n]
+        (let [c (aget cells i)]
+          (aset counts c (inc (aget counts c)))
+          (dotimes [k 4]
+            (aset sums (+ k (* 4 c)) (+ (aget sums (+ k (* 4 c))) (aget carried (+ k (* 4 i))))))))
+      (dotimes [i n]
+        (let [c (aget cells i) m (double (aget counts c))]
+          (dotimes [k 4]
+            (aset ^doubles (nth arrs k) i (/ (aget sums (+ k (* 4 c))) m))))))
+    (zipmap (cons :cells trait-keys) (cons cells arrs))))
+
+(defn race-sample
+  "How the arms race stands: [tick hunters prey fang tough shell venom],
+  counting cells of two or more particles that belong to a lineage. Hunters are cells with a
+  `bite` in them; their fang and tough are averaged over hunters, and
+  shell and venom over everyone else."
+  [tick {:keys [^ints cells ^doubles fang ^doubles shell ^doubles venom ^doubles tough]} ^ints kind ^ints lin]
+  (let [n (alength cells)
+        bk (long (kind-index 'bite))
+        size (int-array n)
+        bites (int-array n)]
+    (dotimes [i n]
+      (let [c (aget cells i)]
+        (aset size c (inc (aget size c)))
+        (when (== (aget kind i) bk) (aset bites c 1))))
+    (loop [c 0 nh 0 np 0 f 0.0 t 0.0 sh 0.0 v 0.0]
+      (if (< c n)
+        ;; (families only: cells of a lineage, not chance clumps)
+        (if (and (== (aget cells c) c) (>= (aget size c) 2) (or (nil? lin) (pos? (aget lin c))))
+          (if (pos? (aget bites c))
+            (recur (inc c) (inc nh) np (+ f (aget fang c)) (+ t (aget tough c)) sh v)
+            (recur (inc c) nh (inc np) f t (+ sh (aget shell c)) (+ v (aget venom c))))
+          (recur (inc c) nh np f t sh v))
+        (let [avg (fn [x k] (if (pos? k) (/ (Math/round (* 1000.0 (/ x k))) 1000.0) 0.0))]
+          [tick nh np (avg f nh) (avg t nh) (avg sh np) (avg v np)])))))
 
 (defn living-births
   "The births that have a living cell (of two particles or more) now: a
@@ -1655,13 +1761,23 @@
             ^ints born (aclone ^ints (:born world))
             ^doubles stiff-out (aclone stiff)
             ^doubles bend-out (aclone ^doubles (or ^doubles (:bend world) ^doubles (double-array n Math/PI)))
+            ;; the arms-race traits each particle carries, and its cell's
+            ^doubles carried (aclone ^doubles (or (:traits world) (double-array (* 4 n))))
+            {:keys [cells fang shell venom tough] :as traits} (cell-traits n parent kind carried)
             ctx     {:acts acts :forms @forms :children @children :parent parent
                      :xs x0 :ys y0 :vx vx :vy vy :energy energy :glow glow :heading heading
                      :swirls swirls :light light :senses senses :w w :h h :tick tick :C C
-                     :copiers copiers :biters biters}]
+                     :copiers copiers :biters biters :shell shell}]
         (dotimes [i n]
           (when (neg? (aget parent i))
             (run-cluster! ctx i)))
+        ;; traits cost upkeep, from every particle that carries them
+        (let [up (double (:upkeep C 0.0))]
+          (when (pos? up)
+            (dotimes [i n]
+              (let [t (+ (aget ^doubles fang i) (aget ^doubles shell i) (aget ^doubles venom i) (aget ^doubles tough i))]
+                (when (pos? t)
+                  (aset energy i (max 0.0 (- (aget energy i) (* up t)))))))))
         ;; energy seeps along bonds
         (let [seep (double (:seep C))]
           (dotimes [j n]
@@ -1677,14 +1793,13 @@
                          :energy energy :x0 x0 :y0 y0 :vx vx :vy vy :stiff stiff-out
                          :lin lin :gen gen :born born :births (:births world {}) :bends bend-out
                          :next-birth (:next-birth world 0) :next-lin (:next-lin world 1)
-                         :copies (:copies world 0)
-     :bitten (:bitten world 0)
-     :grafted (:grafted world 0) :divisions (:divisions world [])
+                         :copies (:copies world 0) :divisions (:divisions world [])
+                         :traits traits :carried carried
                          :touch2 touch2 :w w :h h :gx gx :gy gy :cells cells :heads heads :nxt nxt
                          :heat heat}))
         ;; 3c. biting
-        (let [{:keys [bites bitten grafted cut]}
-              (bite! {:r r :C C :tick tick :biters (sort @biters) :jobs (:jobs @copying)
+        (let [{:keys [bites bitten grafted cut blocked stung]}
+              (bite! {:r r :C C :tick tick :biters (sort @biters) :jobs (:jobs @copying) :traits traits :carried carried
                       :parent parent :children children :forms forms :kind kind
                       :energy energy :heat heat :x0 x0 :y0 y0 :vx vx :vy vy :w w :h h
                       :lin lin :gen gen :born born :gx gx :gy gy :heads heads :nxt nxt})]
@@ -1692,7 +1807,9 @@
                   :bites (let [old (:bites world [])] (if (empty? bites) old (vec (take-last 32 (into old bites)))))
                   :bitten (+ (:bitten world 0) bitten)
                   :grafted (+ (:grafted world 0) grafted)
-                  :cut (+ (:cut world 0) cut)))
+                  :cut (+ (:cut world 0) cut)
+                  :blocked (+ (:blocked world 0) blocked)
+                  :stung (+ (:stung world 0) stung)))
         ;; 3d. a person's taps send rings through the soup
         (vswap! copying assoc
                 :waves (push-waves! (:waves world []) (:inputs world) n x0 y0 vx vy w h)
@@ -1747,7 +1864,13 @@
                                       (into (keep (fn [[what x y fx fy]] (when (= what :push) [x y fx fy])))
                                             (:inputs world)))
                                   @swirls (:water rules))
-               :lin lin :gen gen :born born :stiff stiff-out :bend bend-out)
+               :lin lin :gen gen :born born :stiff stiff-out :bend bend-out
+               :traits carried :fang fang :shell shell :venom venom :tough tough
+               :race (if (zero? (mod tick 60))
+                       (let [old (:race world [])]
+                         (conj (if (>= (count old) 600) (subvec old 1) old)
+                               (race-sample tick traits kind lin)))
+                       (:race world [])))
          @copying))))))
 
 
