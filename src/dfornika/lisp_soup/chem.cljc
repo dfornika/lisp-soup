@@ -150,7 +150,7 @@
             :friction   0.88     ; velocity kept per tick
             :heat       0.04     ; random jostling each tick
             :max-speed  3.0}
-   :links  {:length     50       ; a link's tethers: rest length,
+   :links  {:length     50       ; a link's tethers: rest length (they only pull, never push),
             :spring     0.3      ;   how hard they pull back (times a bond's),
             :snap       2.4      ;   stretched past this many lengths, they snap,
             :decay      0.25}    ;   and how often they let go by themselves (times a bond's)
@@ -1123,7 +1123,7 @@
   particle the angle is measured from, and the balance on the joint, so
   nothing drifts off by itself."
   [{:keys [n ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^ints parent children
-           ^doubles bends k w h]}]
+           ^doubles bends k w h ^ints kind]}]
   (let [k (double k) w (double w) h (double h) hw (/ w 2) hh (/ h 2)
         dir (fn [i j]
               (let [dx (- (aget x0 j) (aget x0 i))
@@ -1137,9 +1137,13 @@
                 (aset vy q (+ (aget vy q) (* f (Math/cos a)))))]
     (when (pos? k)
       (dotimes [p n]
-        (let [kids (nth children p)
+        (let [lk (long (kind-index 'link))
+              ;; tethers keep no angles: a link's cells hang where they
+              ;; like, and a cell measures its angles as if it had no parent
+              link? (and kind (== (aget kind p) lk))
+              kids (if link? [] (nth children p))
               m (count kids)
-              pp (aget parent p)]
+              pp (let [q (aget parent p)] (if (and kind (>= q 0) (== (aget kind q) lk)) -1 q))]
           (when (and (pos? m) (or (>= pp 0) (> m 1)))
             (let [;; the way everything is measured from
                   ref-q (if (>= pp 0) pp (first kids))
@@ -1602,7 +1606,11 @@
                       ;; how fast the bond is stretching (last tick's speeds)
                       sv (+ (* ux (- (aget v0x j) (aget v0x i)))
                             (* uy (- (aget v0y j) (aget v0y i))))
-                      k (+ (* spring (if tether? link-spring 1.0) (+ 0.15 (* 0.85 st)) (- d rest-l)) (* damp sv))]
+                      ;; a tether only pulls: slack, it's a loose rope and
+                      ;; does nothing; taut, it's as strong as ever
+                      k (if (and tether? (< d rest-l))
+                          0.0
+                          (+ (* spring (if tether? link-spring 1.0) (+ 0.15 (* 0.85 st)) (- d rest-l)) (* damp sv)))]
                   (aset vx j (- (aget vx j) (* k ux)))
                   (aset vy j (- (aget vy j) (* k uy)))
                   (aset vx i (+ (aget vx i) (* k ux)))
@@ -1610,7 +1618,7 @@
       ;; angles
       (bend! {:n n :x0 x0 :y0 y0 :vx vx :vy vy :parent parent :children @children
               :bends (or (:bend world) (double-array n Math/PI))
-              :k (get-in rules [:bonds :bend] 0.0) :w w :h h})
+              :k (get-in rules [:bonds :bend] 0.0) :w w :h h :kind kind})
       ;; 2b. reactions between touching particles
       (react! {:r r :R R :reactions reactions :kind kind :heat heat :strain strain
                :near-kinds near-kinds :rx rx :nk nk :used used :forms forms :events events
