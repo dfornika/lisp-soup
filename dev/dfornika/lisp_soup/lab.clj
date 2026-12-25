@@ -2,30 +2,30 @@
   "Fast-forward a soup on the JVM and print how it went, to check that
   rule changes still give a lively soup before anyone watches one.
 
-    clojure -M:lab            30000 ticks from seed 1
-    clojure -M:lab 60000 7    60000 ticks from seed 7
-
-  `top` is the share of the soup held by its most common seed line, so
-  it shows whether one line is taking over."
-  (:require [dfornika.lisp-soup.lang :as lang]
-            [dfornika.lisp-soup.world :as world]))
+    clojure -M:lab                 3000 ticks from seed 1
+    clojure -M:lab 6000 7          6000 ticks from seed 7
+    clojure -M:lab 3000 7 '{:forces {:strength 2.0}}'   with rules changed"
+  (:require [clojure.edn :as edn]
+            [dfornika.lisp-soup.chem :as chem]
+            [dfornika.lisp-soup.lang :as lang]))
 
 (defn report [w]
-  (let [{:keys [tick population births deaths shares bites buds immigrants generation
-                lineages mean-nodes names]} (world/stats w)
-        top (if (pos? population) (/ (reduce max 0 (vals names)) (double population)) 0.0)]
-    (println (format "tick %6d  pop %3d  births %5d  buds %4d  deaths %5d  bites %5d  shares %4d  immigrants %3d  max gen %3d  lineages %2d  top %3.0f%%  mean size %.1f  %s"
-                     tick population births buds deaths bites shares immigrants generation
-                     lineages (* 100 top) mean-nodes (into (sorted-map) names)))))
+  (let [{:keys [tick bonds clusters loose biggest formed broken]} (chem/stats w)
+        n (:n w)
+        speed (/ (reduce + (map #(Math/hypot %1 %2) (:vx w) (:vy w))) n)]
+    (println (format "tick %6d  bonds %4d  clusters %4d  loose %4d  biggest %4d  formed %5d  broken %5d  speed %.2f"
+                     tick bonds clusters loose biggest formed broken speed))))
 
-(defn -main [& [ticks seed]]
-  (let [ticks (Long/parseLong (or ticks "30000"))
+(defn -main [& [ticks seed overrides]]
+  (let [ticks (Long/parseLong (or ticks "3000"))
         seed  (Long/parseLong (or seed "1"))
+        ov    (edn/read-string (or overrides "{}"))
         every (max 1 (quot ticks 10))]
-    (loop [w (world/create seed 1.6) t 0]
+    (loop [w (chem/create seed 1.6 ov) t 0]
       (when (zero? (mod t every)) (report w))
       (if (< t ticks)
-        (recur (world/step w) (inc t))
-        (let [oldest (apply max-key :generation (:creatures w))]
-          (println "\nMost evolved creature, generation" (:generation oldest) "of the" (:name oldest) "line:")
-          (println (lang/program->str (:program oldest) 60)))))))
+        (recur (chem/step w) (inc t))
+        (let [roots (filter #(neg? (aget ^ints (:parent w) %)) (range (:n w)))
+              big   (apply max-key #(count (chem/cluster w %)) roots)]
+          (println "\nThe biggest cluster reads:")
+          (println (lang/program->str (chem/program w big) 60)))))))
