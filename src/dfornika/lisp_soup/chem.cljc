@@ -22,8 +22,9 @@
   makes it shine, `stir` swirls the water there. Swimming costs energy,
   and energy seeps along bonds, so a cluster swims on what its eaters
   catch. The water drags harder across a bond than along it, so a waving
-  chain glides along its length like an eel. (`copy`, `bud`, `share` and
-  `bite` do nothing yet.)
+  chain glides along its length like an eel. `copy` builds a copy of
+  the cluster from loose parts nearby (see `copy!`). (`bud`, `share`
+  and `bite` do nothing yet.)
 
   Particles ride the water, so the current and its swirls carry them
   and tear clusters apart, and they push back on it a little.
@@ -166,7 +167,20 @@
             :start      3.0      ; energy each particle starts with
             :seep       0.05     ; share of the difference that flows along a bond each tick
             :stir       0.01     ; how hard stir swirls the water
-            :across     0.12}    ; extra drag across a bond, on top of friction
+            :across     0.12     ; extra drag across a bond, on top of friction
+            ;; copying: a cluster that runs `copy` builds a duplicate of
+            ;; itself, part by part, from loose particles near it
+            :max-copy   24       ; clusters bigger than this don't copy
+            :copy-cost  0.4      ; energy each part costs
+            :grab       110      ; how far it reaches for a part
+            :tug        0.15     ; how hard it draws the part in
+            :patience   400      ; ticks it waits for a part before going on without it
+            :lifetime   3000     ; ticks a copy can take before it's given up
+            :slip       0.06     ; chance a part of the wrong kind goes in
+            :drop       0.04     ; chance a part (and what hangs off it) is left out
+            :extra      0.05     ; chance an extra part goes in
+            :drift      0.1      ; how far numbers and :stiff drift when copied
+            :steal      true}    ; a copier may take a part off the end of another cluster
    :react  {:rate       0.6      ; slider: chance a touching reacting pair reacts, per tick
             :unstable   1.0      ; slider: how much bigger clusters strain and crack
             :strain     30       ; a cluster this size feels the strain double
@@ -288,7 +302,7 @@
                                                           [cx cy])
                                                 a (+ a0 (* 2.4 (count laid)))
                                                 d (if parent 11.0 0.0)]
-                                            (conj laid {:form form
+                                            (conj laid {:form form :lin (inc k)
                                                         :parent (when parent (+ base parent))
                                                         :x (+ px (* d (Math/cos a)))
                                                         :y (+ py (* d (Math/sin a)))})))
@@ -326,7 +340,14 @@
       :children children
       :fluid (assoc-in fluid [:modes] (mapv #(update % :amp * (get-in rs [:water :current])) base))
       :base-modes base
-      :formed 0 :broken 0 :reacted 0 :events []})))
+      :formed 0 :broken 0 :reacted 0 :events []
+      ;; copying: each seed cluster starts a lineage; loose particles
+      ;; belong to none until they're copied into one
+      :lin (int-array (map #(or (:lin %) 0) all))
+      :gen (int-array n)
+      :born (int-array n -1)
+      :jobs {} :births {} :copies 0 :next-birth 0
+      :next-lin (inc (reduce max 0 (map #(or (:lin %) 0) all)))})))
 
 ;; ---------------------------------------------------------------------
 ;; Trees
@@ -409,7 +430,7 @@
   way `lang/run` does, but with each action applied at the particle
   whose form it is. `ctx` holds the arrays to change."
   [{:keys [forms children ^ints parent ^doubles xs ^doubles ys ^doubles vx ^doubles vy
-           ^doubles energy ^doubles glow ^doubles heading swirls light senses acts
+           ^doubles energy ^doubles glow ^doubles heading swirls light senses acts copiers
            w h tick C]} root]
   (let [steps (volatile! (:budget C))
         num   (fn [v] (if (number? v) v 0))
@@ -486,14 +507,220 @@
                         "stir" (let [k (clamp (arg i as 0) -9 9)]
                                  (vswap! swirls conj [(aget xs i) (aget ys i) (* (:stir C) k)])
                                  k)
-                        ;; copy, bud, share and bite wait for the next layer
-                        ("copy" "bud" "share" "bite") 0
+                        ;; copying happens after every cluster has run
+                        "copy" (do (vswap! copiers conj i) 1)
+                        ;; bud, share and bite wait for later
+                        ("bud" "share" "bite") 0
                         ;; an unknown instruction still runs what's inside it
                         (ev-all i as)))))))]
       (call root))))
 
 ;; ---------------------------------------------------------------------
 ;; One tick
+
+;; ---------------------------------------------------------------------
+;; Copying
+
+(defn- drift-form
+  "A copy of `form`, not quite faithful: now and then a number shifts by
+  one, and its :stiff drifts a little."
+  [form r drift]
+  (let [drift (double drift)
+        items (map (fn [x] (if (and (number? x) (< (r) drift))
+                             (if (< (r) 0.5) (inc x) (dec x))
+                             x))
+                   form)
+        m (meta form)
+        m (if (number? (:stiff m))
+            (assoc m :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 (+ (:stiff m) (* drift (- (r) 0.5))))))) 100.0))
+            m)]
+    (lang/make-list items m)))
+
+(defn- copy-plan
+  "The parts to build a copy of `program` from, [{:form :parent}], root
+  first: the program taken apart, with mistakes. A part may be left out
+  (with all that hangs off it), an extra part may go in, and every form
+  drifts a little."
+  [program r C]
+  (let [parts (decompose program)
+        drop (double (:drop C)) extra (double (:extra C))
+        kept (reduce (fn [{:keys [plan index]} [k [form parent]]]
+                       (let [p (when parent (get index parent))]
+                         (if (or (and parent (nil? p)) (and parent (< (r) drop)))
+                           {:plan plan :index index}
+                           {:plan (conj plan {:form (drift-form form r (:drift C)) :parent p})
+                            :index (assoc index k (count plan))})))
+                     {:plan [] :index {}}
+                     (map-indexed vector parts))
+        plan (:plan kept)]
+    (if (< (r) extra)
+      (conj plan {:form (rng/pick r form-pool) :parent (long (* (r) (count plan)))})
+      plan)))
+
+(defn- loose?
+  [^ints parent children ^doubles heat claimed q]
+  (and (neg? (aget parent q)) (empty? (nth children q)) (< (aget heat q) 1.0)
+       (not (contains? claimed q))))
+
+(defn- root-of*
+  [^ints parent i]
+  (loop [i (int i) k 0]
+    (let [p (aget parent i)] (if (or (neg? p) (> k 10000)) i (recur p (inc k))))))
+
+(defn- nearest-loose
+  "The nearest free particle to (x, y) within `reach`, of kind `k` (any
+  kind if `k` is nil): [index distance dx dy] or nil. Free means loose,
+  or, if `steal` is set, a leaf at the end of some other cluster than
+  `own` (those count as a bit further off, so a loose one wins)."
+  [{:keys [^doubles x0 ^doubles y0 ^ints kind ^ints cells ^ints heads ^ints nxt gx gy w h
+           parent heat]} kids claimed x y k reach own steal]
+  (let [w (double w) h (double h) gx (long gx) gy (long gy)
+        hw (/ w 2) hh (/ h 2)
+        ci (min (dec gx) (long (Math/floor (* gx (/ (double x) w)))))
+        cj (min (dec gy) (long (Math/floor (* gy (/ (double y) h)))))
+        best (volatile! nil)
+        ;; how many cells out to look, without seeing a cell twice
+        ring (min (long (Math/ceil (/ (double reach) (/ w gx))))
+                  (quot (dec gx) 2) (quot (dec gy) 2))
+        span (inc (* 2 ring))]
+    (dotimes [dj span]
+      (dotimes [di span]
+        (let [cx (mod (+ ci di (- ring)) gx) cy (mod (+ cj dj (- ring)) gy)]
+          (loop [q (long (aget heads (+ cx (* gx cy))))]
+            (when (>= q 0)
+              (when (and (or (nil? k) (== (aget kind q) (long k)))
+                         (or (loose? parent kids heat claimed q)
+                             (and steal (>= (aget ^ints parent q) 0) (empty? (nth kids q))
+                                  (not (contains? claimed q))
+                                  (not= (root-of* parent q) own))))
+                (let [dx (- (aget x0 q) x)
+                      dx (if (> dx hw) (- dx w) (if (< dx (- hw)) (+ dx w) dx))
+                      dy (- (aget y0 q) y)
+                      dy (if (> dy hh) (- dy h) (if (< dy (- hh)) (+ dy h) dy))
+                      d  (Math/sqrt (+ (* dx dx) (* dy dy)))
+                      rank (if (neg? (aget ^ints parent q)) d (* 1.5 d))]
+                  (when (and (< d reach) (or (nil? @best) (< rank (nth @best 4))))
+                    (vreset! best [q d dx dy rank]))))
+              (recur (long (aget nxt q))))))))
+    @best))
+
+(defn- copy!
+  "Step 3b of `step`: every particle that ran `copy` this tick works on
+  its copy. A new copy starts from a plan of its cluster's program (with
+  mistakes); then each tick it reaches for a loose particle of the kind
+  the next part needs, near where that part goes, draws it in, and
+  bonds it into place when it's close, paying energy for each. A part
+  it can't find in time is left out. Every part of a copy takes the
+  copier's lineage and the next generation. Returns the soup's new
+  copying state."
+  [{:keys [r C tick copiers jobs ^ints parent children forms ^ints kind ^doubles energy
+           ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^doubles stiff
+           ^ints lin ^ints gen ^ints born births next-birth next-lin touch2]
+    :as ctx}]
+  (let [C C
+        cost (double (:copy-cost C))
+        grab (double (:grab C))
+        close (Math/sqrt (* 4.0 (double touch2)))
+        jobs (volatile! jobs)
+        births (volatile! births)
+        next-birth (volatile! next-birth)
+        next-lin (volatile! next-lin)
+        claimed (volatile! (into #{} (mapcat (fn [[c j]] (cons c (remove nil? (:got j))))) @jobs))
+        finish! (fn [c]
+                  (let [{:keys [got program lin gen]} (get @jobs c)
+                        root (first got)]
+                    (when (and root (>= (count (remove nil? got)) 2))
+                      (let [id @next-birth]
+                        (vswap! next-birth inc)
+                        (aset born (int root) (int id))
+                        (vswap! births assoc id {:program program :lin lin :gen gen :tick tick})))
+                    (vswap! jobs dissoc c)))]
+    ;; copies that have taken too long end with what they've got
+    (doseq [[c j] @jobs]
+      (when (> (- tick (:start j)) (:lifetime C))
+        (finish! c)))
+    ;; a copy, once started, goes on by itself while the particle that
+    ;; started it is still a copier
+    (doseq [c (distinct (concat copiers (sort (keys @jobs))))]
+      (let [c (int c)]
+        (when (and (get @jobs c) (not= 'copy (nth kinds (aget kind c))))
+          (finish! c))
+        ;; start a copy
+        (when (and (not (get @jobs c)) (some #{c} copiers))
+          (let [root (loop [i c k 0]
+                       (let [p (aget parent i)] (if (or (neg? p) (> k 10000)) i (recur p (inc k)))))
+                size (count (cluster {:children @children} root))]
+            (when (and (<= 2 size (:max-copy C)) (>= (aget energy c) (* 2 cost)))
+              ;; (a plan that's lost all but its root isn't worth building)
+              (let [program (program {:forms @forms :children @children} root)
+                    l (if (pos? (aget lin root))
+                        (aget lin root)
+                        ;; a cluster that came together by chance founds a lineage
+                        (let [l @next-lin]
+                          (vswap! next-lin inc)
+                          (doseq [q (cluster {:children @children} root)] (aset lin (int q) (int l)))
+                          l))]
+                (vswap! jobs assoc c {:plan (let [pl (copy-plan program r C)] (if (< (count pl) 2) [] pl)) :got [] :wait 0 :start tick :slip? false
+                                      :program program :lin l :gen (inc (aget gen root))})))))
+        ;; work on it
+        (when-let [{:keys [plan got wait] jl :lin jg :gen :as job} (get @jobs c)]
+          (let [s (count got)]
+            (if (or (>= s (count plan)) (and (pos? s) (nil? (first got))))
+              (finish! c)
+              (let [{:keys [form] p :parent} (nth plan s)
+                    anchor (if p (nth got p) c)]
+                (if (nil? anchor)
+                  ;; what it hangs from was left out, so it is too
+                  (vswap! jobs update c assoc :got (conj got nil) :wait 0 :slip? (< (r) (double (:slip C))))
+                  (let [k (kind-of form)
+                        slip? (:slip? job)
+                        own   (root-of* parent c)
+                        found (nearest-loose ctx @children @claimed (aget x0 anchor) (aget y0 anchor)
+                                             (when-not slip? k) grab own (:steal C))
+                        room? (or (nil? p)
+                                  (< (count (nth @children anchor)) (valence (aget kind anchor))))]
+                    (cond
+                      (not room?)
+                      (vswap! jobs update c assoc :got (conj got nil) :wait 0 :slip? (< (r) (double (:slip C))))
+
+                      (and found (< (double (second found)) close) (>= (aget energy c) cost))
+                      (let [q (int (first found))
+                            old (aget parent q)]
+                        (aset energy c (- (aget energy c) cost))
+                        ;; a part taken from another cluster leaves it
+                        (when (>= old 0)
+                          (aset parent q -1)
+                          (vswap! children update old (fn [cs] (filterv #(not= q %) cs))))
+                        (when p
+                          (aset parent q (int anchor))
+                          (vswap! children update anchor conj q))
+                        ;; the right kind takes on the template's form;
+                        ;; a wrong one keeps its own (a mutation)
+                        (when (== (aget kind q) k)
+                          (vswap! forms assoc q form)
+                          (aset stiff q (double (stiffness form))))
+                        (aset lin q (int jl))
+                        (aset gen q (int jg))
+                        (aset born q -1)
+                        (vswap! claimed conj q)
+                        (vswap! jobs update c assoc :got (conj got q) :wait 0 :slip? (< (r) (double (:slip C)))))
+
+                      found
+                      (let [[q d dx dy] found
+                            q (int q) t (/ (double (:tug C)) (max 1.0 (double d)))]
+                        (aset vx q (- (aget vx q) (* t (double dx))))
+                        (aset vy q (- (aget vy q) (* t (double dy))))
+                        (vswap! jobs update c assoc :wait (inc wait)))
+
+                      (> wait (:patience C))
+                      (vswap! jobs update c assoc :got (conj got nil) :wait 0 :slip? (< (r) (double (:slip C))))
+
+                      :else
+                      (vswap! jobs update c assoc :wait (inc wait)))))))))))
+    ;; keep the last few hundred births, for showing a cluster's parent
+    (let [b @births
+          b (if (> (count b) 400) (into {} (drop (- (count b) 300) (sort-by key b))) b)]
+      {:jobs @jobs :births b :next-birth @next-birth :next-lin @next-lin})))
 
 (defn- cluster-sizes
   "For each particle, how many particles its cluster has."
@@ -833,9 +1060,16 @@
                         :rnd  (* 9 (r))))
             swirls  (volatile! [])
             acts    (volatile! {})
+            copiers (volatile! #{})
+            copying (volatile! nil)
+            ^ints lin (aclone ^ints (:lin world))
+            ^ints gen (aclone ^ints (:gen world))
+            ^ints born (aclone ^ints (:born world))
+            ^doubles stiff-out (aclone stiff)
             ctx     {:acts acts :forms @forms :children @children :parent parent
                      :xs x0 :ys y0 :vx vx :vy vy :energy energy :glow glow :heading heading
-                     :swirls swirls :light light :senses senses :w w :h h :tick tick :C C}]
+                     :swirls swirls :light light :senses senses :w w :h h :tick tick :C C
+                     :copiers copiers}]
         (dotimes [i n]
           (when (neg? (aget parent i))
             (run-cluster! ctx i)))
@@ -847,6 +1081,15 @@
                 (let [d (* seep (- (aget energy i) (aget energy j)))]
                   (aset energy i (- (aget energy i) d))
                   (aset energy j (+ (aget energy j) d)))))))
+        ;; 3b. copying
+        (vreset! copying
+                 (copy! {:r r :C C :tick tick :copiers (sort @copiers) :jobs (:jobs world {})
+                         :parent parent :children children :forms forms :kind kind
+                         :energy energy :x0 x0 :y0 y0 :vx vx :vy vy :stiff stiff-out
+                         :lin lin :gen gen :born born :births (:births world {})
+                         :next-birth (:next-birth world 0) :next-lin (:next-lin world 1)
+                         :touch2 touch2 :w w :h h :gx gx :gy gy :cells cells :heads heads :nxt nxt
+                         :heat heat}))
       ;; 4. move: friction, more drag across a bond than along it, a speed
       ;; limit, and the water carries them
       (let [^doubles xs (double-array n)
@@ -875,7 +1118,8 @@
             (aset ys i (double (wrap (+ (aget y0 i) uy (* carry fv)) h)))
             (when (pos? (double push-back))
               (vswap! pushes conj [(aget x0 i) (aget y0 i) (* push-back ux) (* push-back uy)]))))
-        (assoc world
+        (merge
+         (assoc world
                :tick (inc tick)
                :x xs :y ys :vx vx :vy vy
                :energy energy :glow glow :heading heading
@@ -891,7 +1135,10 @@
                :matrix m
                :formed (+ (:formed world) @formed)
                :broken (+ (:broken world) @broken)
-               :fluid (fluid/step fluid tick (into @pushes @ripples) @swirls (:water rules))))))))
+               :fluid (fluid/step fluid tick (into @pushes @ripples) @swirls (:water rules))
+               :lin lin :gen gen :born born :stiff stiff-out
+               :copies (+ (:copies world 0) (- (:next-birth @copying) (:next-birth world 0))))
+         @copying))))))
 
 
 (defn run [world k] (reduce (fn [w _] (step w)) world (range k)))
@@ -928,10 +1175,24 @@
         (if (< d bd) (recur (inc i) i d) (recur (inc i) best bd)))
       best)))
 
-(defn stats [{:keys [n ^ints parent tick formed broken] :as world}]
+(defn lineage
+  "What's known of the family of the cluster under `root`: its lineage
+  (0 for none), its generation, and its parent's program if it's a copy
+  made recently enough to remember."
+  [{:keys [^ints lin ^ints gen ^ints born births]} root]
+  (let [b (when born (aget born root))]
+    {:lineage (if lin (aget lin root) 0)
+     :generation (if gen (aget gen root) 0)
+     :parent (when (and b (>= b 0)) (:program (get births b)))}))
+
+(defn stats [{:keys [n ^ints parent ^ints lin ^ints gen tick formed broken] :as world}]
   (let [roots (filter #(neg? (aget parent %)) (range n))
-        sizes (frequencies (map #(count (cluster world %)) roots))
-        bonded (count (filter #(>= (aget parent %) 0) (range n)))]
+        csize (into {} (map (fn [r] [r (count (cluster world r))]) roots))
+        sizes (frequencies (vals csize))
+        bonded (count (filter #(>= (aget parent %) 0) (range n)))
+        families (when lin
+                   (frequencies (keep (fn [[r k]] (when (and (>= k 3) (pos? (aget lin r))) (aget lin r)))
+                                      csize)))]
     {:tick tick
      :particles n
      :bonds bonded
@@ -942,4 +1203,11 @@
      :broken broken
      :reacted (:reacted world 0)
      :energy (/ (reduce + (:energy world)) n)
-     :acts (select-keys (:acts world) ["swim" "turn" "eat" "glow" "stir"])}))
+     :acts (select-keys (:acts world) ["swim" "turn" "eat" "glow" "stir" "copy"])
+     ;; copying: how many copies so far, how many lineages have living
+     ;; clusters of three or more, the biggest of them, and the most
+     ;; generations any particle is from its lineage's founder
+     :copies (:copies world 0)
+     :lineages (count families)
+     :top-lineages (vec (take 5 (sort-by (comp - val) families)))
+     :max-gen (if gen (reduce max 0 (seq gen)) 0)}))

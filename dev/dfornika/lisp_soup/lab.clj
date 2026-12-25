@@ -9,12 +9,24 @@
             [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.lang :as lang]))
 
+(defn lineages
+  "Clusters of 3 or more by lineage, and how many different programs."
+  [w]
+  (let [roots (filter #(neg? (aget ^ints (:parent w) %)) (range (:n w)))
+        big (filter #(>= (count (chem/cluster w %)) 3) roots)
+        by (frequencies (keep #(let [l (aget ^ints (:lin w) %)] (when (pos? l) l)) big))]
+    {:lineages (count by)
+     :top (take 4 (sort-by (comp - val) by))
+     :programs (count (distinct (map #(pr-str (chem/program w %)) big)))
+     :max-gen (reduce max 0 (seq (:gen w)))}))
+
 (defn report [w]
   (let [{:keys [tick bonds clusters loose biggest formed broken energy acts reacted]} (chem/stats w)
         n (:n w)
         speed (/ (reduce + (map #(Math/hypot %1 %2) (:vx w) (:vy w))) n)]
-    (println (format "tick %6d  bonds %4d  clusters %4d  loose %4d  biggest %4d  formed %5d  broken %5d  reacted %5d  speed %.2f  energy %.2f"
-                     tick bonds clusters loose biggest formed broken (or reacted 0) speed energy))))
+    (println (format "tick %6d  bonds %4d  loose %4d  biggest %4d  reacted %5d  speed %.2f  energy %.2f  copies %4d  %s"
+                     tick bonds loose biggest (or reacted 0) speed energy (:copies w 0)
+                     (pr-str (lineages w))))))
 
 (defn -main [& [ticks seed overrides]]
   (let [ticks (Long/parseLong (or ticks "3000"))

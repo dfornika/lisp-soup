@@ -31,8 +31,22 @@ turns the light where it sits (the warm patches drifting about) into
 energy, `glow` makes it shine and `stir` swirls the water. Swimming costs
 energy, which seeps along bonds, so a cluster swims on what its eaters
 catch. The water drags harder across a bond than along it, so a waving
-chain glides along its length like an eel. `copy`, `bud`, `share` and
-`bite` do nothing yet.
+chain glides along its length like an eel. `bud`, `share` and `bite`
+do nothing yet.
+
+**Clusters copy themselves.** A cluster that runs `copy` builds a copy of
+its own program, part by part, from particles nearby: it reaches for a
+loose particle of the kind the next part needs, draws it in and bonds it
+into place, paying energy for each part. If none is loose it may take
+one off the end of another cluster. The particle count stays fixed, so
+clusters compete for parts, and reactions and snapped bonds hand parts
+back. Copies aren't perfect: now and then a wrong kind slips in, a part
+(and what hangs off it) is left out, an extra part goes in, and numbers
+and `:stiff` drift. Each seed cluster starts a lineage (so does a chance
+cluster the first time it copies), and every copy carries its lineage on
+a generation further. Tap a cluster to see its lineage, its generation
+and, for a recent copy, its parent's code; the stats line counts copies,
+living lineages and the furthest generation.
 
 **Reactions** keep the soup from settling into a few big clumps. Each soup
 gets a random table of reactions: when a particle of one kind touches one

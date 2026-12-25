@@ -143,3 +143,29 @@
                    (- (aget (:vx w1) 1))))]
       (is (> (pull 1.0 0.0) (pull 0.1 0.0) 0.0))
       (is (> (pull 1.0 0.0) (pull 1.0 1.0) 0.0)))))
+
+(deftest copying
+  (let [base (-> (lone [['(do) nil] ['(copy) 0] ['^{:stiff 0.9} (eat) 0]
+                        ['(do) nil] ['(copy) nil] ['(eat) nil] ['(swim 1) nil]])
+                 (assoc-in [:rules :reactions] [])
+                 (update-in [:rules :code] merge {:slip 0.0 :drop 0.0 :extra 0.0 :drift 0.0})
+                 (assoc :energy (double-array 7 8.0))
+                 (assoc :lin (int-array [5 5 5 0 0 0 0])))]
+    (testing "a cluster that runs copy builds a copy of itself from loose parts"
+      (let [w (chem/run base 400)
+            roots (filter #(neg? (aget (:parent w) %)) (range (:n w)))
+            copy-root (first (filter #(and (not= 0 %) (= 3 (count (chem/cluster w %)))) roots))]
+        (is (= 1 (:copies w)))
+        (is (some? copy-root))
+        (is (= (chem/program w 0) (chem/program w copy-root)))
+        (is (= {:lineage 5 :generation 1 :parent (chem/program base 0)}
+               (chem/lineage w copy-root)))
+        (testing "and the copy carries the template's metadata"
+          (is (= 0.9 (:stiff (meta (nth (:forms w) (first (filter #(= 'eat (first (nth (:forms w) %)))
+                                                                    (chem/cluster w copy-root)))))))))
+        (is (true? (boolean (consistent? w))))
+        (testing "the swim particle it didn't need is still loose"
+          (is (neg? (aget (:parent w) 6))))))
+    (testing "copying costs energy"
+      (let [w (chem/run (assoc-in base [:rules :code :copy-cost] 50.0) 400)]
+        (is (zero? (:copies w)))))))

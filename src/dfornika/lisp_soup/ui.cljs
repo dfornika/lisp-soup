@@ -277,16 +277,37 @@
     can set off more. The bigger a clump grows, the more strained it gets:
     its bonds let go and it reacts more easily, so big clumps tend to blow
     apart."]
+   [:p "A cluster that runs " [:code "copy"] " builds a copy of itself, part
+    by part, from particles nearby: it reaches for a loose particle of
+    the kind the next part needs, draws it in and bonds it into place,
+    paying energy for each. If none is loose it may take one off the end
+    of another cluster. Copies aren't perfect: a wrong kind slips in, a
+    part gets left out or an extra one added, numbers and stiffness
+    drift. So clusters compete for parts, and families change as they
+    go. Each seed cluster starts a lineage, and a copy carries it on a
+    generation further; tap a cluster to see its lineage and, for a
+    recent copy, its parent's code."]
    [:p "Tap a cluster to read its code."]])
 
 (defn- chem-picked-view []
-  (when-let [{:keys [size program]} @state/chem-picked]
+  (when-let [{:keys [size program lineage generation parent]} @state/chem-picked]
     [:div.creature
      [:h3 (str "A cluster of " size (if (= 1 size) " particle" " particles"))]
-     [code-view program]]))
+     (when (pos? lineage)
+       [:div.family
+        (str "Lineage " lineage
+             (if (pos? generation)
+               (str ", generation " generation)
+               ", a founder"))])
+     [code-view program]
+     (when parent
+       [:div
+        [:h4 "Its parent"]
+        [code-view parent]])]))
 
 (defn- chem-stats-line []
-  (when-let [{:keys [particles bonds clusters loose biggest formed broken reacted tick]} @state/chem-stats]
+  (when-let [{:keys [particles bonds clusters loose biggest formed broken reacted
+                     copies lineages max-gen tick]} @state/chem-stats]
     [:div.stats
      [:span particles " particles"]
      [:span bonds " bonds"]
@@ -296,6 +317,9 @@
      [:span formed " formed"]
      [:span broken " broken"]
      [:span reacted " reactions"]
+     [:span copies " copies"]
+     [:span lineages " lineages"]
+     (when (pos? max-gen) [:span "generation " max-gen])
      [:span (fmt (/ tick 60) 0) " s"]]))
 
 (defn- panel []
