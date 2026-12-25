@@ -362,9 +362,12 @@
     of another cluster. Copies aren't perfect: a wrong kind slips in, a
     part gets left out or an extra one added, numbers and stiffness
     drift. So clusters compete for parts, and families change as they
-    go. Each seed cluster starts a lineage, and a copy carries it on a
-    generation further; tap a cluster to see its lineage and, for a
-    recent copy, its parent's code."]
+    go. While a copy grows it's held beside its parent, so the two look
+    like one cell dividing; when it's done, the waist between them
+    pinches shut and they drift apart. Each seed cluster starts a
+    lineage, and a copy carries it on a generation further; tap a
+    cluster to see its lineage and, for a recent copy, its parent's
+    code."]
    [:p "Cells draws each cluster of three or more as one soft cell with
     an opal rim; a reaction makes nearby cells swell for a moment."]
    [:p "Tap a cluster to read its code."]])

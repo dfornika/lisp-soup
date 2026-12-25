@@ -182,7 +182,15 @@
             :drop       0.04     ; chance a part (and what hangs off it) is left out
             :extra      0.05     ; chance an extra part goes in
             :drift      0.1      ; how far numbers and :stiff drift when copied
-            :steal      true}    ; a copier may take a part off the end of another cluster
+            :steal      true     ; a copier may take a part off the end of another cluster
+            ;; dividing: a copy grows beside its parent, held there by a
+            ;; soft tie, and the two are pushed apart when it's done
+            :apart      11       ; how far apart their middles sit, per √size of each
+            :tie        0.004    ; how hard the tie holds them there
+            :split      0.6      ; how hard they're pushed apart at the end
+            ;; the family tree: births kept for drawing it
+            :fade       3600     ; ticks an extinct branch stays in the tree
+            :tree-max   1200}    ; most births kept
    :react  {:rate       0.35     ; slider: chance a touching reacting pair reacts, per tick
             :unstable   1.0      ; slider: how much bigger clusters strain and crack
             :strain     30       ; a cluster this size feels the strain double
@@ -289,13 +297,20 @@
         m (if (number? (:angle m)) m (assoc m :angle (rng/pick r start-angles)))]
     (lang/make-list (seq form) m)))
 
-(defn create
-  "A new chemistry soup from `seed`, shaped like a screen `aspect`
-  (width/height) wide, with `overrides` merged into the rules. Starts
-  with some seed programs whole, as bonded clusters, and the rest of the
-  particles loose."
-  ([seed aspect] (create seed aspect {}))
-  ([seed aspect overrides]
+(declare program cluster-roots)
+
+(defn- founders
+  "The soup with a birth for each seed cluster: founders, with no parent."
+  [{:keys [n ^ints parent ^ints lin] :as world}]
+  (assoc world :births
+         (into {} (for [i (range n)
+                        :when (and (neg? (aget parent i)) (pos? (aget lin i)))]
+                    (let [l (aget lin i)]
+                      [(dec l) {:lin l :gen 0 :tick 0 :parent nil :program nil
+                                :self (program world i)}])))))
+
+(defn- create*
+  [seed aspect overrides]
    (let [rs (merge-rules overrides)
          {:keys [area particles clustered]} (:world rs)
          {:keys [cell modes strength]} (:water rs)
@@ -364,9 +379,23 @@
       ;; belong to none until they're copied into one
       :lin (int-array (map #(or (:lin %) 0) all))
       :gen (int-array n)
-      :born (int-array n -1)
-      :jobs {} :births {} :copies 0 :next-birth 0
-      :next-lin (inc (reduce max 0 (map #(or (:lin %) 0) all)))})))
+      ;; every individual is a birth: the seed clusters are the first,
+      ;; founders with no parent (birth id = lineage - 1), and every
+      ;; particle of a cluster carries its birth id
+      :born (int-array (map #(if-let [l (:lin %)] (dec l) -1) all))
+      :births {}
+      :jobs {} :copies 0 :divisions []
+      :next-birth (reduce max 0 (map #(or (:lin %) 0) all))
+      :next-lin (inc (reduce max 0 (map #(or (:lin %) 0) all)))}))
+
+(defn create
+  "A new chemistry soup from `seed`, shaped like a screen `aspect`
+  (width/height) wide, with `overrides` merged into the rules. Starts
+  with some seed programs whole, as bonded clusters, and the rest of the
+  particles loose."
+  ([seed aspect] (create seed aspect {}))
+  ([seed aspect overrides]
+   (founders (create* seed aspect overrides))))
 
 ;; ---------------------------------------------------------------------
 ;; Trees
@@ -628,6 +657,73 @@
               (recur (long (aget nxt q))))))))
     @best))
 
+(defn- sdelta
+  "`d` folded the short way round a ring of `size`."
+  [d size]
+  (let [d (double d) size (double size) hs (/ size 2)]
+    (cond (> d hs) (- d size) (< d (- hs)) (+ d size) :else d)))
+
+(defn centre
+  "The middle of particles `members`, the short way round the wrap: [x y]."
+  [^doubles xs ^doubles ys members w h]
+  (let [r (first members)
+        x0 (aget xs r) y0 (aget ys r)
+        k (double (count members))]
+    (loop [ms (rest members) sx 0.0 sy 0.0]
+      (if-let [q (first ms)]
+        (recur (rest ms) (+ sx (sdelta (- (aget xs q) x0) w)) (+ sy (sdelta (- (aget ys q) y0) h)))
+        [(wrap (+ x0 (/ sx k)) w) (wrap (+ y0 (/ sy k)) h)]))))
+
+(defn- prune-births
+  "The family tree, trimmed: births whose clusters are gone are marked
+  with the tick they were last seen gone, and after :fade ticks they go,
+  unless something living descends from them. A long-dead ancestor with
+  only one line coming down from it is folded away (that line then hangs
+  from its grandparent), so the tree keeps its branch points and stays
+  small. Past :tree-max births, the longest-dead leaves go first."
+  [births alive tick {:keys [fade tree-max]}]
+  (let [fade (long fade)
+        b (reduce-kv (fn [m id rec]
+                       (cond (contains? alive id) (if (:died rec) (assoc m id (dissoc rec :died)) m)
+                             (:died rec) m
+                             :else (assoc m id (assoc rec :died tick))))
+                     births births)
+        recent? (fn [rec] (or (nil? (:died rec)) (< (- (long tick) (long (:died rec))) fade)))
+        kept (loop [todo (keep (fn [[id rec]] (when (recent? rec) id)) b) kept (transient #{})]
+               (if-let [id (first todo)]
+                 (if (contains? kept id)
+                   (recur (rest todo) kept)
+                   (let [p (:parent (get b id))]
+                     (recur (if (and p (contains? b p)) (cons p (rest todo)) (rest todo))
+                            (conj! kept id))))
+                 (persistent! kept)))
+        b (select-keys b kept)
+        nkids (frequencies (keep (fn [[_ rec]] (when (contains? b (:parent rec)) (:parent rec))) b))
+        fold (into #{} (keep (fn [[id rec]]
+                               (when (and (not (recent? rec)) (:parent rec) (contains? b (:parent rec))
+                                          (= 1 (get nkids id 0)))
+                                 id)))
+                   b)
+        b (if (empty? fold)
+            b
+            (reduce-kv (fn [m id rec]
+                         (if (contains? fold id)
+                           (dissoc m id)
+                           (let [p (loop [p (:parent rec)]
+                                     (if (contains? fold p) (recur (:parent (get b p))) p))]
+                             (if (= p (:parent rec)) m (assoc m id (assoc rec :parent p))))))
+                       b b))
+        extra (- (count b) (long tree-max))]
+    (if (pos? extra)
+      (let [parents (into #{} (keep :parent) (vals b))
+            dead-leaves (->> b
+                             (filter (fn [[id rec]] (and (:died rec) (not (contains? parents id)))))
+                             (sort-by (fn [[id rec]] [(:died rec) id]))
+                             (map key)
+                             (take extra))]
+        (apply dissoc b dead-leaves))
+      b)))
+
 (defn- copy!
   "Step 3b of `step`: every particle that ran `copy` this tick works on
   its copy. A new copy starts from a plan of its cluster's program (with
@@ -635,11 +731,17 @@
   the next part needs, near where that part goes, draws it in, and
   bonds it into place when it's close, paying energy for each. A part
   it can't find in time is left out. Every part of a copy takes the
-  copier's lineage and the next generation. Returns the soup's new
-  copying state."
+  copier's lineage and the next generation.
+
+  While a copy grows, a soft tie keeps it beside its parent, close
+  enough that the two read as one cell dividing; when it's done the two
+  are pushed gently apart and the copy is born: a new entry in the
+  family tree, under its parent's. Returns the soup's new copying
+  state."
   [{:keys [r C tick copiers jobs ^ints parent children forms ^ints kind ^doubles energy
-           ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^doubles stiff
-           ^ints lin ^ints gen ^ints born births next-birth next-lin touch2 ^doubles bends]
+           ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^doubles stiff w h
+           ^ints lin ^ints gen ^ints born births next-birth next-lin touch2 ^doubles bends
+           copies divisions]
     :as ctx}]
   (let [C C
         cost (double (:copy-cost C))
@@ -649,15 +751,43 @@
         births (volatile! births)
         next-birth (volatile! next-birth)
         next-lin (volatile! next-lin)
+        copies (volatile! copies)
+        divisions (volatile! divisions)
         claimed (volatile! (into #{} (mapcat (fn [[c j]] (cons c (remove nil? (:got j))))) @jobs))
+        members (fn [root] (cluster {:children @children} root))
+        ;; a new entry in the family tree
+        birth! (fn [rec]
+                 (let [id @next-birth]
+                   (vswap! next-birth inc)
+                   (vswap! births assoc id (assoc rec :tick tick))
+                   id))
+        ;; push the copy and its parent apart, along the line between them
+        split! (fn [pm cm]
+                 (let [[px py] (centre x0 y0 pm w h)
+                       [qx qy] (centre x0 y0 cm w h)
+                       dx (sdelta (- qx px) w) dy (sdelta (- qy py) h)
+                       d (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))
+                       s (double (:split C))
+                       ux (* s (/ dx d)) uy (* s (/ dy d))]
+                   (doseq [q cm] (aset vx (int q) (+ (aget vx (int q)) ux)) (aset vy (int q) (+ (aget vy (int q)) uy)))
+                   (doseq [q pm] (aset vx (int q) (- (aget vx (int q)) ux)) (aset vy (int q) (- (aget vy (int q)) uy)))
+                   [(wrap (+ px (/ dx 2)) w) (wrap (+ py (/ dy 2)) h)]))
         finish! (fn [c]
-                  (let [{:keys [got program lin gen]} (get @jobs c)
+                  (let [{:keys [got lin gen pb] template :program} (get @jobs c)
+                        parts (remove nil? got)
                         root (first got)]
-                    (when (and root (>= (count (remove nil? got)) 2))
-                      (let [id @next-birth]
-                        (vswap! next-birth inc)
-                        (aset born (int root) (int id))
-                        (vswap! births assoc id {:program program :lin lin :gen gen :tick tick})))
+                    (when (and root (>= (count parts) 2))
+                      (let [id (birth! {:program template
+                                        :self (program {:forms @forms :children @children} root)
+                                        :lin lin :gen gen
+                                        :parent (when (contains? @births pb) pb)})]
+                        (vswap! copies inc)
+                        (doseq [q parts] (aset born (int q) (int id)))
+                        ;; the two cells part
+                        (let [pr (root-of* parent c) cr (root-of* parent root)]
+                          (when (not= pr cr)
+                            (let [[mx my] (split! (members pr) (members cr))]
+                              (vswap! divisions (fn [ds] (vec (take-last 32 (conj ds [tick c root mx my lin]))))))))))
                     (vswap! jobs dissoc c)))]
     ;; copies that have taken too long end with what they've got
     (doseq [[c j] @jobs]
@@ -671,9 +801,8 @@
           (finish! c))
         ;; start a copy
         (when (and (not (get @jobs c)) (some #{c} copiers))
-          (let [root (loop [i c k 0]
-                       (let [p (aget parent i)] (if (or (neg? p) (> k 10000)) i (recur p (inc k)))))
-                size (count (cluster {:children @children} root))]
+          (let [root (root-of* parent c)
+                size (count (members root))]
             (when (and (<= 2 size (:max-copy C)) (>= (aget energy c) (* 2 cost)))
               ;; (a plan that's lost all but its root isn't worth building)
               (let [program (program {:forms @forms :children @children} root)
@@ -682,10 +811,20 @@
                         ;; a cluster that came together by chance founds a lineage
                         (let [l @next-lin]
                           (vswap! next-lin inc)
-                          (doseq [q (cluster {:children @children} root)] (aset lin (int q) (int l)))
-                          l))]
+                          (doseq [q (members root)] (aset lin (int q) (int l)))
+                          l))
+                    ;; the parent's own entry in the family tree; one that
+                    ;; has none (it came together by chance, or its
+                    ;; entry's been forgotten) gets one now, with no parent
+                    pb (let [b (aget born root)]
+                         (if (and (>= b 0) (contains? @births b))
+                           b
+                           (let [id (birth! {:program nil :self program :lin l
+                                             :gen (aget gen root) :parent nil})]
+                             (doseq [q (members root)] (aset born (int q) (int id)))
+                             id)))]
                 (vswap! jobs assoc c {:plan (let [pl (copy-plan program r C)] (if (< (count pl) 2) [] pl)) :got [] :wait 0 :start tick :slip? false
-                                      :program program :lin l :gen (inc (aget gen root))})))))
+                                      :program program :lin l :gen (inc (aget gen root)) :pb pb})))))
         ;; work on it
         (when-let [{:keys [plan got wait] jl :lin jg :gen :as job} (get @jobs c)]
           (let [s (count got)]
@@ -742,10 +881,39 @@
 
                       :else
                       (vswap! jobs update c assoc :wait (inc wait)))))))))))
-    ;; keep the last few hundred births, for showing a cluster's parent
+    ;; the tie: each growing copy is held beside its parent, their
+    ;; middles about :apart × (√parent size + √copy size) apart
+    (let [apart (double (:apart C)) tie (double (:tie C))]
+      (doseq [[c {:keys [got]}] @jobs]
+        (when-let [ch (first got)]
+          (let [pr (root-of* parent c) cr (root-of* parent ch)]
+            (when (not= pr cr)
+              (let [pm (members pr) cm (members cr)
+                    [px py] (centre x0 y0 pm w h)
+                    [qx qy] (centre x0 y0 cm w h)
+                    dx (sdelta (- qx px) w) dy (sdelta (- qy py) h)
+                    d (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))
+                    rest-d (* apart (+ (Math/sqrt (count pm)) (Math/sqrt (count cm))))
+                    a (max -0.3 (min 0.3 (* tie (- d rest-d))))
+                    ux (* a (/ dx d)) uy (* a (/ dy d))]
+                (doseq [q cm] (aset vx (int q) (- (aget vx (int q)) ux)) (aset vy (int q) (- (aget vy (int q)) uy)))
+                (doseq [q pm] (aset vx (int q) (+ (aget vx (int q)) ux)) (aset vy (int q) (+ (aget vy (int q)) uy)))))))))
+    ;; the family tree, trimmed now and then
     (let [b @births
-          b (if (> (count b) 400) (into {} (drop (- (count b) 300) (sort-by key b))) b)]
-      {:jobs @jobs :births b :next-birth @next-birth :next-lin @next-lin})))
+          b (if (zero? (mod tick 30))
+              (let [n (alength parent)
+                    roots (cluster-roots n parent)
+                    sizes (int-array n)
+                    _ (dotimes [i n] (let [q (aget roots i)] (aset sizes q (inc (aget sizes q)))))
+                    alive (-> (into #{} (keep (fn [i] (when (and (neg? (aget parent i)) (>= (aget sizes i) 2)
+                                                                 (>= (aget born i) 0))
+                                                        (aget born i))))
+                                    (range n))
+                              (into (keep :pb) (vals @jobs)))]
+                (prune-births b alive tick C))
+              b)]
+      {:jobs @jobs :births b :next-birth @next-birth :next-lin @next-lin
+       :copies @copies :divisions @divisions})))
 
 ;; ---------------------------------------------------------------------
 ;; Angles: bonds keep to their particles' angles
@@ -1157,14 +1325,22 @@
                             (aset parent (int c) -1)
                             (vswap! broken inc))
                           (vswap! children assoc q (vec (take v cs))))))]
-      ;; new bonds, in order; skip any that would close a loop
+      ;; new bonds, in order; skip any that would close a loop, or join
+      ;; a cell that's dividing to the copy it's making
+      (let [apart (into #{} (mapcat (fn [[c job]]
+                                      (when-let [ch (first (:got job))]
+                                        (let [a (root-of {:parent parent} c)
+                                              b (root-of {:parent parent} ch)]
+                                          [[a b] [b a]]))))
+                        (:jobs world))]
       (doseq [[i j] @offers]
         (when (and (neg? (aget parent j))
                    (< (count (nth @children i)) (valence (aget kind i)))
-                   (not= j (root-of {:parent parent} i)))
+                   (let [ri (root-of {:parent parent} i)]
+                     (and (not= j ri) (not (contains? apart [ri j])))))
           (aset parent (int j) (int i))
           (vswap! children update i conj j)
-          (vswap! formed inc)))
+          (vswap! formed inc))))
       ;; springs
       (dotimes [j n]
         (let [i (aget parent j)]
@@ -1250,6 +1426,7 @@
                          :energy energy :x0 x0 :y0 y0 :vx vx :vy vy :stiff stiff-out
                          :lin lin :gen gen :born born :births (:births world {}) :bends bend-out
                          :next-birth (:next-birth world 0) :next-lin (:next-lin world 1)
+                         :copies (:copies world 0) :divisions (:divisions world [])
                          :touch2 touch2 :w w :h h :gx gx :gy gy :cells cells :heads heads :nxt nxt
                          :heat heat}))
         ;; 3c. a person's taps send rings through the soup
@@ -1306,8 +1483,7 @@
                                       (into (keep (fn [[what x y fx fy]] (when (= what :push) [x y fx fy])))
                                             (:inputs world)))
                                   @swirls (:water rules))
-               :lin lin :gen gen :born born :stiff stiff-out :bend bend-out
-               :copies (+ (:copies world 0) (- (:next-birth @copying) (:next-birth world 0))))
+               :lin lin :gen gen :born born :stiff stiff-out :bend bend-out)
          @copying))))))
 
 
@@ -1353,7 +1529,17 @@
   (let [b (when born (aget born root))]
     {:lineage (if lin (aget lin root) 0)
      :generation (if gen (aget gen root) 0)
-     :parent (when (and b (>= b 0)) (:program (get births b)))}))
+     :parent (when (and b (>= b 0)) (:program (get births b)))
+     :birth (when (and b (>= b 0) (contains? births b)) b)}))
+
+(defn dividing
+  "Cells part way through dividing: for each copy under way that has its
+  first part, [copier first-part progress lineage], progress 0-1."
+  [{:keys [jobs]}]
+  (into [] (keep (fn [[c {:keys [got plan lin]}]]
+                   (when-let [ch (first got)]
+                     [c ch (/ (count (remove nil? got)) (max 1 (count plan))) lin])))
+        jobs))
 
 (defn stats [{:keys [n ^ints parent ^ints lin ^ints gen tick formed broken] :as world}]
   (let [roots (filter #(neg? (aget parent %)) (range n))
