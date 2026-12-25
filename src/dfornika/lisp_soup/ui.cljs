@@ -179,6 +179,10 @@
                :class (when (:tree? @state/app) "on")
                :title "The family tree of every cell that's copied"}
       "Tree"]
+     [:button {:on-click #(swap! state/app update :colour-by {:lineage :phenotype :phenotype :lineage})
+               :class (when (= :phenotype (:colour-by @state/app)) "on")
+               :title "Colour cells by family, or by what they are: hunters red, shells pale blue, venom green, plain grey"}
+      (if (= :phenotype (:colour-by @state/app)) "Colour: traits" "Colour: family")]
      [:button {:on-click (fn [] (swap! state/app update :race? not) (state/refresh!))
                :class (when (:race? @state/app) "on")
                :title "The arms race: hunters' fang and tolerance against everyone else's shell and venom"}
@@ -394,7 +398,8 @@
 (defn- race-widget
   "A small chart of the arms race over time: hunters' average fang and
   venom tolerance against everyone else's average shell and venom,
-  sampled every second of soup time."
+  sampled every second of soup time, and below it how many cells are
+  hunters, shelled or venomous."
   []
   (let [race @state/race-snap
         w 320 h 110 pad 4
@@ -402,7 +407,11 @@
         m (count race)
         x (fn [i] (+ pad (* (- w pad pad) (/ i (max 1 (dec m))))))
         y (fn [v] (- h pad (* (- h pad pad) (/ v top))))
-        [_ nh np] (peek race)]
+        [_ nh np] (peek race)
+        ;; phenotype counts: [index, label, colour]
+        counts [[1 "hunters" "#ff5a4a"] [8 "shelled" "#99ccff"] [9 "venomous" "#b6ff3a"]]
+        ctop (max 1 (reduce max 0 (for [s race [k] counts] (nth s k 0))))
+        cy (fn [v] (- 60 pad (* (- 60 pad pad) (/ v ctop))))]
     [:div.race-widget
      [:div.tree-head
       [:span.name "Arms race"]
@@ -417,6 +426,19 @@
           [:polyline {:fill "none" :stroke colour :stroke-width 1.6 :stroke-linejoin "round"
                       :vector-effect "non-scaling-stroke"
                       :points (apply str (interpose " " (map-indexed (fn [i s] (str (x i) "," (y (nth s k)))) race)))}])])
+     (when (>= m 2)
+       [:svg.race-counts {:view-box (str "0 0 " w " 60") :preserve-aspect-ratio "none"}
+        (for [[k label colour] counts]
+          ^{:key label}
+          [:polyline {:fill "none" :stroke colour :stroke-width 1.4 :stroke-dasharray "3 2"
+                      :vector-effect "non-scaling-stroke"
+                      :points (apply str (interpose " " (map-indexed (fn [i s] (str (x i) "," (cy (nth s k 0)))) race)))}])])
+     (when (>= m 2)
+       [:div.race-legend
+        (for [[k label colour] counts]
+          ^{:key label}
+          [:span [:i {:style {:background colour}}] (nth (peek race) k 0) " " label])
+        [:span.muted "cells, dashed"]])
      [:div.race-legend
       (for [[k label colour] race-series]
         ^{:key label}
@@ -605,7 +627,11 @@
     tough. Every trait costs energy to keep, and copies drift them, so
     they rise when they're needed and fade when they're not. Shells show
     as pale, thick rims, fangs as red glows on bites, venom as an acid
-    green glow. Race charts it over time."]
+    green glow. Colour: traits paints each cell by what it is instead of
+    whose it is: hunters red, shelled cells blue, venomous cells green,
+    plain ones grey, and blends between. Race charts it over time: the
+    averages above, and below them, dashed, how many hunters, shelled
+    and venomous cells there are."]
    [:p "Cells draws each cluster of three or more as one soft cell with
     an opal rim; a reaction makes nearby cells swell for a moment."]
    [:p "Tap a cluster to read its code."]])

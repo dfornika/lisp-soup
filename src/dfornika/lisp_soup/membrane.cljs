@@ -58,6 +58,9 @@ uniform sampler2D uTexture;
 uniform vec4 uInputSize;
 uniform float uTime;
 uniform float uRim;
+// 1 when cells are coloured by what they are, not whose: the tint
+// then fills the cell and colours its rim, and a shell is pale blue
+uniform float uSolid;
 
 float fieldAt(vec2 uv)
 {
@@ -83,7 +86,8 @@ void main(void)
     // a shelled cell's tint is paler (see draw!): its rim is drawn
     // thicker and brighter, like armour
     vec3 tintc = c.rgb / max(f, 0.0001);
-    float shell = clamp((min(tintc.r, min(tintc.g, tintc.b)) - 0.4) / 0.5, 0.0, 1.0);
+    float shell = mix(clamp((min(tintc.r, min(tintc.g, tintc.b)) - 0.4) / 0.5, 0.0, 1.0),
+                      clamp((tintc.b - tintc.r) * 2.5, 0.0, 1.0), uSolid);
     float rim = 1.0 - smoothstep(0.0, uRim * (1.0 + 1.1 * shell), abs(d));
     float inside = smoothstep(0.0, 1.0, d);
     // which way the edge faces, snapped part way to 30 degree facets
@@ -94,13 +98,14 @@ void main(void)
     float film = a * 0.159 + uTime * 0.04 + f * 1.2;
     vec3 opal = 0.6 + 0.4 * cos(6.2832 * (film + vec3(0.0, 0.33, 0.67)));
     vec3 base = c.rgb / max(f, 0.0001);
-    vec3 col = mix(opal, base, 0.3);
+    vec3 col = mix(opal, base, mix(0.3, 0.85, uSolid));
+    float fill = mix(0.07, 0.24, uSolid);
     // a few glints running along the rim
     vec2 cell = floor(gl_FragCoord.xy / 5.0);
     float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
     float glint = step(0.992, fract(h + uTime * 0.05)) * rim;
-    float alpha = clamp(rim * 0.7 + inside * 0.07 + glint * 0.8, 0.0, 1.0);
-    vec3 light = col * (rim * 0.75 * (1.0 + 0.5 * shell) + inside * 0.07) + vec3(glint * 0.8);
+    float alpha = clamp(rim * 0.7 + inside * fill + glint * 0.8, 0.0, 1.0);
+    vec3 light = col * (rim * 0.75 * (1.0 + 0.5 * shell) + inside * fill) + vec3(glint * 0.8);
     finalColor = vec4(light, alpha);
 }
 ")
@@ -143,7 +148,8 @@ void main(void)
         nil)
     (let [layer    (pixi/Container.)
           uniforms (pixi/UniformGroup. #js {:uTime #js {:value 0 :type "f32"}
-                                            :uRim #js {:value 3 :type "f32"}})
+                                            :uRim #js {:value 3 :type "f32"}
+                                            :uSolid #js {:value 0 :type "f32"}})
           filt     (pixi/Filter. #js {:glProgram (.from pixi/GlProgram #js {:vertex vertex
                                                                              :fragment fragment
                                                                              :name "lisp-soup-membrane"
@@ -190,8 +196,9 @@ void main(void)
   them when `on?` is false. `near` maps a world coordinate to its copy
   nearest the view. `roots` gives each particle's cluster root, and
   `divs` the cells dividing now (see render's `dividing`): each pair is
-  drawn joined by a narrowing waist."
-  [cw {:keys [cx cy scale]} on? near roots divs]
+  drawn joined by a narrowing waist. `phenotype`, if given, is a tint
+  for each particle's cell, in place of its lineage's colour."
+  [cw {:keys [cx cy scale]} on? near roots divs phenotype]
   (when-let [{:keys [^js layer ^js uniforms ^js filter texture]} @!m]
     (set! (.-visible layer) (boolean on?))
     (when on?
@@ -199,6 +206,7 @@ void main(void)
       ;; the rim about 4 world units thick, but never thinner than a
       ;; pixel and a half, or a zoomed-out phone loses it
       (set! (.. uniforms -uniforms -uRim) (max 1.5 (* 4 scale (.-resolution filter))))
+      (set! (.. uniforms -uniforms -uSolid) (if phenotype 1 0))
       (let [{:keys [n w h ^ints parent ^ints lin tick]} cw
             ^doubles xs (:x cw) ^doubles ys (:y cw)
             ^ints roots roots
@@ -230,7 +238,9 @@ void main(void)
                 (.set (.-position s) (near cx (aget xs i) w) (near cy (aget ys i) h))
                 (.set (.-scale s) 0.62 0.62)
                 (set! (.-alpha s) 0.55)
-                (set! (.-tint s) (palette/hsl->rgb hue (* 0.5 (- 1 (* 0.8 sh))) (+ 0.6 (* 0.35 sh))))))))
+                (set! (.-tint s) (if phenotype
+                                   (aget ^js phenotype i)
+                                   (palette/hsl->rgb hue (* 0.5 (- 1 (* 0.8 sh))) (+ 0.6 (* 0.35 sh)))))))))
         ;; reactions swell the membranes near them for a moment
         (doseq [[k [t x y b]] (map-indexed vector flares)]
           (let [^js s (aget kids (+ n k))

@@ -455,6 +455,58 @@
                                  :life 0 :max (+ 24 (* 20 (js/Math.random)))
                                  :size 0.08 :flash false}))))))
 
+(def ^:private bite-kind (.indexOf (clj->js (map str chem/kinds)) "bite"))
+
+;; ---------------------------------------------------------------------
+;; Phenotypes
+
+(defn- mix3 [[r1 g1 b1] [r2 g2 b2] t]
+  [(+ r1 (* t (- r2 r1))) (+ g1 (* t (- g2 g1))) (+ b1 (* t (- b2 b1)))])
+
+(defn- rgb->int [[r g b]]
+  (+ (* 65536 (js/Math.round (* 255 (min 1 (max 0 r)))))
+     (* 256 (js/Math.round (* 255 (min 1 (max 0 g)))))
+     (js/Math.round (* 255 (min 1 (max 0 b))))))
+
+(def ^:private plain-rgb [0.5 0.5 0.56])
+(def ^:private hunter-rgb [1.0 0.18 0.12])
+(def ^:private shell-rgb [0.35 0.65 1.0])
+(def ^:private venom-rgb [0.5 1.0 0.1])
+
+(defn phenotype-tint
+  "A cell's colour by what it is rather than whose it is: plain grey,
+  red for a hunter (redder the sharper its fang), pale blue for a shell,
+  acid green for venom, blended where a cell has more than one."
+  [hunter? fang shell venom]
+  (let [h (if hunter? (min 1 (+ 0.75 (* 2.5 fang))) 0)
+        s (min 1 (* 5 shell))
+        v (min 1 (* 5 venom))
+        sum (+ h s v)]
+    (rgb->int
+     (if (< sum 0.001)
+       plain-rgb
+       (let [mixed (mapv (fn [a b c] (/ (+ (* h a) (* s b) (* v c)) sum)) hunter-rgb shell-rgb venom-rgb)]
+         (mix3 plain-rgb mixed (min 1 sum)))))))
+
+(defn- phenotypes
+  "Each particle's cell's phenotype colour (see `phenotype-tint`)."
+  [cw ^ints cells]
+  (let [{:keys [n ^ints kind]} cw
+        ^doubles fang (:fang cw) ^doubles shell (:shell cw) ^doubles venom (:venom cw)
+        hunter (js/Uint8Array. n)
+        out (js/Uint32Array. n)
+        cache (js/Map.)]
+    (dotimes [i n] (when (== (aget kind i) bite-kind) (aset hunter (aget cells i) 1)))
+    (dotimes [i n]
+      (let [c (aget cells i)]
+        (aset out i (or (.get cache c)
+                        (let [t (if fang
+                                  (phenotype-tint (pos? (aget hunter c)) (aget fang i) (aget shell i) (aget venom i))
+                                  (rgb->int plain-rgb))]
+                          (.set cache c t)
+                          t)))))
+    out))
+
 ;; ---------------------------------------------------------------------
 ;; Colonies, and bites
 
@@ -610,7 +662,6 @@
     (doseq [k (es6-iterator-seq (.keys !ropes))]
       (when-not (.has seen k) (.delete !ropes k)))))
 
-(def ^:private bite-kind (.indexOf (clj->js (map str chem/kinds)) "bite"))
 
 (defn- draw-traits!
   "The arms race, on the particles: a hunter's bite glows red, bigger and
@@ -804,7 +855,7 @@
   that happened since the last call, as [tick x y burst]. `bonds` is
   how to draw the bonds: :lines, :faint or :hidden. `lit` is a set of
   births whose clusters get a ring (a family picked in the tree)."
-  [cw steps picked frames bonds glow? membranes? lit]
+  [cw steps picked frames bonds glow? membranes? lit colour-by]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
     (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
       (let [^js wl (:world layers)
@@ -827,7 +878,8 @@
               cells? (and membranes? (membrane/ready?))]
           (draw-colonies! cw v steps cells)
           (draw-traits! cw v)
-          (membrane/draw! cw v membranes? near cells divs)
+          (membrane/draw! cw v membranes? near cells divs
+                          (when (= colour-by :phenotype) (phenotypes cw cells)))
           (doseq [[_ x y what] (new-bites cw)]
             (spawn-bite! x y what))
           (draw-chem! cw v picked bonds glow?)

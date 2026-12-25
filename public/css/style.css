@@ -205,6 +205,7 @@ canvas.tree { width: 100%; display: block; cursor: pointer; }
   padding: 6px 10px 8px;
 }
 svg.race { width: 100%; height: 110px; display: block; margin: 4px 0; }
+svg.race-counts { width: 100%; height: 50px; display: block; margin: 2px 0 4px; }
 .race-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
 .race-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 @media (max-width: 760px) {

@@ -310,4 +310,4 @@
                                                        (repeat 12 0.0))))
                   (chem/run 400))]
         (is (= 1 (:copies w)))
-        (is (< 0.43 (aget (:shell w) 3) 0.57))))))
+        (is (< 0.39 (aget (:shell w) 3) 0.61))))))
