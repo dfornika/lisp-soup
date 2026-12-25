@@ -85,6 +85,7 @@
                    light  (pixi/Container.)
                    motes  (pixi/Container.)
                    colonies (pixi/Container.)
+                   marks  (pixi/Container.)
                    tethers (pixi/Graphics.)
                    bonds  (pixi/Graphics.)
                    halos  (pixi/Container.)
@@ -100,8 +101,9 @@
                (set! (.-blendMode bonds) "add")
                (set! (.-blendMode sparks) "add")
                (set! (.-blendMode colonies) "add")
+               (set! (.-blendMode marks) "add")
                (set! (.-blendMode tethers) "add")
-               (doseq [c [bg light motes colonies (membrane/setup! app tex) halos tethers bonds dots sparks ring]
+               (doseq [c [bg light motes colonies (membrane/setup! app tex) halos tethers bonds dots marks sparks ring]
                        :when c]
                  (.addChild world-layer c))
                (.addChild stage world-layer)
@@ -111,7 +113,7 @@
                (reset! !pixi {:app       app
                               :texture   tex
                               :layers    {:world world-layer :bg bg :mask mask :light light
-                                          :motes motes :ring ring :colonies colonies :tethers tethers
+                                          :motes motes :ring ring :colonies colonies :tethers tethers :marks marks
                                           :bonds bonds :halos halos :dots dots :sparks sparks}
                               :motes     nil
                               :size      nil})
@@ -608,6 +610,44 @@
     (doseq [k (es6-iterator-seq (.keys !ropes))]
       (when-not (.has seen k) (.delete !ropes k)))))
 
+(def ^:private bite-kind (.indexOf (clj->js (map str chem/kinds)) "bite"))
+
+(defn- draw-traits!
+  "The arms race, on the particles: a hunter's bite glows red, bigger and
+  hotter the sharper its fang; a venomous cell's particles each carry a
+  small acid-green glow. (Shells show in the membranes.)"
+  [cw {:keys [cx cy]}]
+  (let [{:keys [layers texture]} @!pixi
+        ^js layer (:marks layers)
+        {:keys [n w h ^ints kind]} cw
+        ^doubles fang (:fang cw) ^doubles venom (:venom cw)
+        ^doubles xs (:x cw) ^doubles ys (:y cw)
+        kids (.-children layer)
+        used (volatile! 0)
+        mark! (fn [i sc a tint]
+                (let [^js s (or (aget kids @used)
+                                (let [^js s (pixi/Sprite. texture)]
+                                  (.set (.-anchor s) 0.5)
+                                  (.addChild layer s)
+                                  s))]
+                  (vswap! used inc)
+                  (set! (.-visible s) true)
+                  (.set (.-position s) (near cx (aget xs i) w) (near cy (aget ys i) h))
+                  (.set (.-scale s) sc sc)
+                  (set! (.-alpha s) a)
+                  (set! (.-tint s) tint)))]
+    (when (and fang venom)
+      (dotimes [i n]
+        (let [f (aget fang i) v (aget venom i)]
+          (when (and (== (aget kind i) bite-kind) (> f 0.05))
+            (mark! i (+ 0.22 (* 0.4 f)) (+ 0.35 (* 0.6 f)) 0xff3322))
+          (when (> v 0.1)
+            (mark! i 0.42 (* 0.3 v) 0xb6ff3a)))))
+    (loop [k @used]
+      (when (< k (.-length kids))
+        (set! (.-visible ^js (aget kids k)) false)
+        (recur (inc k))))))
+
 (defn- new-bites
   "Bites since the last frame drew."
   [cw]
@@ -619,7 +659,9 @@
     fresh))
 
 (def ^:private bite-tints
-  {:digest [0xff6b5a 0xffb08a] :graft [0x8affc1 0xd6ffe8] :cut [0xbcd4ff 0xffffff]})
+  {:digest [0xff6b5a 0xffb08a] :graft [0x8affc1 0xd6ffe8] :cut [0xbcd4ff 0xffffff]
+   ;; a bite turned by a shell, and a biter stung by its meal
+   :blocked [0xe8eef8 0xc0c8d8] :stung [0xb6ff3a 0xeaff9a]})
 
 (defn- spawn-bite!
   "A quick snap of sparks where something was bitten: red where it was
@@ -784,6 +826,7 @@
               divs  (dividing cw roots v)
               cells? (and membranes? (membrane/ready?))]
           (draw-colonies! cw v steps cells)
+          (draw-traits! cw v)
           (membrane/draw! cw v membranes? near cells divs)
           (doseq [[_ x y what] (new-bites cw)]
             (spawn-bite! x y what))
@@ -828,6 +871,6 @@
   (swap! !pixi assoc :motes nil :area nil :seen nil :seen-div nil :seen-bite nil)
   (membrane/forget!)
   (.clear !ropes)
-  (doseq [k [:motes :dots :halos :sparks :colonies]]
+  (doseq [k [:motes :dots :halos :sparks :colonies :marks]]
     (when-let [^js layer (get-in @!pixi [:layers k])]
       (.removeChildren layer))))

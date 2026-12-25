@@ -239,7 +239,7 @@
                  (assoc :energy (double-array 4 2.0))
                  (assoc :lin (int-array [1 1 2 2])))]
     (testing "a biter takes a small cluster of another lineage whole and digests it"
-      (let [w (chem/run base 3)]
+      (let [w (chem/run base 8)]
         (is (pos? (:bitten w)))
         (is (every? #(neg? (aget (:parent w) %)) [2 3]))
         (is (empty? (nth (:children w) 2)))
@@ -249,7 +249,7 @@
         (is (zero? (:bitten w)))
         (is (= 2 (aget (:parent w) 3)))))
     (testing "and now and then grafts an intact branch on whole"
-      (let [w (chem/run (assoc-in base [:rules :code :graft] 1.0) 3)]
+      (let [w (chem/run (assoc-in base [:rules :code :graft] 1.0) 8)]
         (is (pos? (:grafted w)))
         (is (= 1 (aget (:lin w) 2)))
         (is (= 0 (chem/root-of w 2)))))))
@@ -270,3 +270,44 @@
         (is (< (d near 0 1) 40))
         (is (< (d near 0 4) 40))
         (is (< (d far 1 2) 16))))))
+
+(deftest arms-race
+  (let [tr (fn [m] (map #(double (get m % 0.0)) chem/trait-keys))
+        base (fn [biter prey]
+               (-> (lone [['(do) nil] ['(bite) 0] ['(eat) nil] ['(eat) 2]])
+                   (assoc-in [:rules :reactions] [])
+                   (update-in [:rules :code] merge {:bite-rate 1.0 :graft 0.0 :upkeep 0.0})
+                   (assoc :energy (double-array 4 2.0))
+                   (assoc :lin (int-array [1 1 2 2]))
+                   ;; each particle carries its cell's traits
+                   (assoc :traits (double-array (concat (tr biter) (tr biter) (tr prey) (tr prey))))))]
+    (testing "a shell turns bites from a hunter with no fang"
+      (let [w (chem/run (base {} {:shell 1.0}) 8)]
+        (is (pos? (:blocked w)))
+        (is (zero? (:bitten w)))))
+    (testing "a sharp fang gets through it"
+      (let [w (chem/run (base {:fang 1.0} {:shell 0.5}) 8)]
+        (is (pos? (:bitten w)))))
+    (testing "venom stings whoever eats it, unless it's tough"
+      (let [stung (chem/run (base {:fang 1.0} {:venom 1.0}) 8)
+            tough (chem/run (base {:fang 1.0 :tough 1.0} {:venom 1.0}) 8)]
+        (is (pos? (:stung stung)))
+        (is (zero? (:stung tough)))))
+    (testing "a cell's traits are the average of what its particles carry"
+      (let [w (chem/run (-> (base {:fang 0.7} {:shell 0.4})
+                            (assoc-in [:rules :code :bite-rate] 0.0)
+                            (update :traits (fn [a] (doto (aclone a) (aset 13 0.0)))))
+                        1)]
+        (is (= 0.7 (aget (:fang w) 1)))
+        (is (< 0.19 (aget (:shell w) 3) 0.21))))
+    (testing "and a copy carries its parent's, give or take"
+      (let [w (-> (lone [['(do) nil] ['(copy) 0] ['(eat) 0] ['(do) nil] ['(copy) nil] ['(eat) nil]])
+                  (assoc-in [:rules :reactions] [])
+                  (update-in [:rules :code] merge {:slip 0.0 :drop 0.0 :extra 0.0 :upkeep 0.0})
+                  (assoc :energy (double-array 6 8.0))
+                  (assoc :lin (int-array [5 5 5 0 0 0]))
+                  (assoc :traits (double-array (concat (tr {:shell 0.5}) (tr {:shell 0.5}) (tr {:shell 0.5})
+                                                       (repeat 12 0.0))))
+                  (chem/run 400))]
+        (is (= 1 (:copies w)))
+        (is (< 0.43 (aget (:shell w) 3) 0.57))))))

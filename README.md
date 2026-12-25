@@ -90,6 +90,26 @@ copies drift `:stay`, so how colonial a lineage is can evolve. The
 `twins` seed starts as a colony of a feeder and a swimmer. Links also
 come together by chance, since a few loose particles are links.
 
+**The arms race.** Every particle carries four traits, and a cell has
+the average of its particles': fang (how well its bites get through),
+shell (armour against bites, which slows its swimming), venom (stings
+whoever eats it) and tough (shrugs off venom it eats). A copy's parts
+take its parent's traits, each drifted a little; a grafted branch takes
+the biter's; digested particles lose theirs, and their lineage. Seed
+clusters start with a few low traits each. A bite lands with a chance of 50% plus twice the biter's fang
+less the prey's shell (between 3% and 97%), so a shell is useless once
+hunters' fangs catch up with it, and a fang is wasted on prey without
+shells. A venomous meal costs the biter energy, and may cost it the limb
+it bit with, unless it's tough. Every trait costs upkeep (a little
+energy per particle per tick), so a trait nobody needs drifts away
+again. Copies drift each trait by up to ±0.06, so they can climb and
+fall. (So far, lineages get too few generations for the race to run far:
+see the lab notes in the pull request.) Shelled cells have paler, thicker rims; a hunter's bite glows red,
+the sharper the brighter; venomous cells glow acid green. A bite turned
+by a shell flashes white, a sting flashes green. **Race** opens a chart
+of the race over time: hunters' average fang and tough against
+everyone else's average shell and venom, over cells of a lineage.
+
 **Tree** opens the family tree: time runs left to right, each line is
 one cell from its birth to now (or to when it was last seen), copies
 branch off their parent's line, living cells end in a dot, and extinct

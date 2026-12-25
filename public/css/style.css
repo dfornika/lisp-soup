@@ -191,3 +191,22 @@ canvas.tree { width: 100%; display: block; cursor: pointer; }
   /* above the panel's sheet when that's open */
   .with-panel .tree-widget { bottom: calc(46% + 8px); height: 26%; }
 }
+
+/* The arms race: a small chart over the top right of the soup */
+.race-widget {
+  position: absolute;
+  top: 52px;
+  right: 8px;
+  width: min(340px, calc(100% - 16px));
+  background: rgba(13, 14, 24, 0.9);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px 10px 8px;
+}
+svg.race { width: 100%; height: 110px; display: block; margin: 4px 0; }
+.race-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
+.race-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+@media (max-width: 760px) {
+  .race-widget { top: 124px; }
+}

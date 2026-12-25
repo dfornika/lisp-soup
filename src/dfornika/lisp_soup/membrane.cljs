@@ -80,7 +80,11 @@ void main(void)
     // how far this texel is from the edge, in texels (inside is positive),
     // so the rim is as thick as uRim whatever the zoom or screen
     float d = (f - t) / max(length(vec2(gx, gy)), 0.0005);
-    float rim = 1.0 - smoothstep(0.0, uRim, abs(d));
+    // a shelled cell's tint is paler (see draw!): its rim is drawn
+    // thicker and brighter, like armour
+    vec3 tintc = c.rgb / max(f, 0.0001);
+    float shell = clamp((min(tintc.r, min(tintc.g, tintc.b)) - 0.4) / 0.5, 0.0, 1.0);
+    float rim = 1.0 - smoothstep(0.0, uRim * (1.0 + 1.1 * shell), abs(d));
     float inside = smoothstep(0.0, 1.0, d);
     // which way the edge faces, snapped part way to 30 degree facets
     float ang = atan(gy, gx + 0.00001);
@@ -96,7 +100,7 @@ void main(void)
     float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
     float glint = step(0.992, fract(h + uTime * 0.05)) * rim;
     float alpha = clamp(rim * 0.7 + inside * 0.07 + glint * 0.8, 0.0, 1.0);
-    vec3 light = col * (rim * 0.75 + inside * 0.07) + vec3(glint * 0.8);
+    vec3 light = col * (rim * 0.75 * (1.0 + 0.5 * shell) + inside * 0.07) + vec3(glint * 0.8);
     finalColor = vec4(light, alpha);
 }
 ")
@@ -219,12 +223,14 @@ void main(void)
             (if (< (aget sizes r) 3)
               (set! (.-visible s) false)
               (let [l (if lin (aget lin r) 0)
-                    hue (mod (* 0.618034 (if (pos? l) l (+ 1000 r))) 1.0)]
+                    hue (mod (* 0.618034 (if (pos? l) l (+ 1000 r))) 1.0)
+                    ;; a shell pales the tint toward silver
+                    sh (if-let [^doubles a (:shell cw)] (aget a i) 0)]
                 (set! (.-visible s) true)
                 (.set (.-position s) (near cx (aget xs i) w) (near cy (aget ys i) h))
                 (.set (.-scale s) 0.62 0.62)
                 (set! (.-alpha s) 0.55)
-                (set! (.-tint s) (palette/hsl->rgb hue 0.5 0.6))))))
+                (set! (.-tint s) (palette/hsl->rgb hue (* 0.5 (- 1 (* 0.8 sh))) (+ 0.6 (* 0.35 sh))))))))
         ;; reactions swell the membranes near them for a moment
         (doseq [[k [t x y b]] (map-indexed vector flares)]
           (let [^js s (aget kids (+ n k))

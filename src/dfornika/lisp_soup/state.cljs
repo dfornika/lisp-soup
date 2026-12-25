@@ -33,6 +33,8 @@
                       :sound?   false
                       ;; the family tree widget
                       :tree?    false
+                      ;; the arms-race chart
+                      :race?    false
                       ;; the birth picked in the tree (its family lights up)
                       :tree-pick nil
                       :volume   0.5
@@ -44,6 +46,8 @@
 (defonce chem-picked (r/atom nil))
 ;; for the tree widget: its layout, refreshed with the panel
 (defonce tree-snap (r/atom nil))
+;; for the arms-race chart: the soup's race history
+(defonce race-snap (r/atom nil))
 ;; the births whose clusters to ring in the soup: the picked birth and
 ;; all below it (a plain atom: the renderer reads it every frame)
 (defonce !highlight (atom #{}))
@@ -79,6 +83,7 @@
    (reset! chem-rules (:rules @!chem))
    (reset! chem-picked nil)
    (reset! tree-snap nil)
+   (reset! race-snap nil)
    (reset! !highlight #{})
    (swap! app assoc :seed seed :picked nil :follow? false :tree-pick nil)
    (set-url-seed! seed)))
@@ -153,6 +158,9 @@
   (when-let [cw @!chem]
     (reset! chem-stats (chem/stats cw))
     (refresh-tree! cw)
+    (when (:race? @app)
+      (let [race (:race cw)]
+        (when-not (identical? race @race-snap) (reset! race-snap race))))
     (if-let [i (:picked @app)]
       (let [root (chem/root-of cw i)]
         (reset! chem-picked (merge {:size (count (chem/cluster cw root))
