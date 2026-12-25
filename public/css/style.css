@@ -111,6 +111,8 @@ button.close { padding: 0 9px; font-size: 18px; line-height: 26px; }
 
 .creature h3 { margin: 12px 0 2px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .creature .dead { color: var(--muted); font-weight: normal; }
+.creature h4 { margin: 12px 0 2px; font-size: 14px; color: var(--muted); font-weight: normal; }
+.creature .family { color: var(--muted); margin-bottom: 6px; }
 .swatch { width: 12px; height: 12px; border-radius: 50%; display: inline-block; box-shadow: 0 0 8px currentColor; }
 
 pre.code {

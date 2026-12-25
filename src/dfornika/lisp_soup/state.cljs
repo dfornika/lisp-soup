@@ -98,6 +98,7 @@
     (reset! chem-stats (chem/stats cw))
     (if-let [i (:picked @app)]
       (let [root (chem/root-of cw i)]
-        (reset! chem-picked {:size (count (chem/cluster cw root))
-                             :program (chem/program cw root)}))
+        (reset! chem-picked (merge {:size (count (chem/cluster cw root))
+                                    :program (chem/program cw root)}
+                                   (chem/lineage cw root))))
       (reset! chem-picked nil))))
