@@ -223,14 +223,25 @@
 ;; The chemistry panel
 
 (defn- slider
-  "A labelled slider for the chemistry rule at `path`."
-  [label path lo hi step]
-  (let [v (get-in @state/chem-rules path)]
-    [:label.slider
-     [:span.name label]
-     [:input {:type "range" :min lo :max hi :step step :value (or v lo)
-              :on-change #(state/set-chem-rule! path (js/parseFloat (.. % -target -value)))}]
-     [:span.value (fmt (or v 0) (if (< step 1) 2 0))]]))
+  "A labelled slider for the chemistry rule at `path`. With a `curve`
+  above 1 the slider tapers: its value goes as the handle's position to
+  that power, so the low end has room for fine changes."
+  ([label path lo hi step] (slider label path lo hi step 1))
+  ([label path lo hi step curve]
+   (let [v (or (get-in @state/chem-rules path) lo)
+         span (- hi lo)
+         ->pos (fn [v] (js/Math.pow (/ (- v lo) span) (/ 1 curve)))
+         ->val (fn [p] (+ lo (* span (js/Math.pow p curve))))]
+     [:label.slider
+      [:span.name label]
+      (if (== curve 1)
+        [:input {:type "range" :min lo :max hi :step step :value v
+                 :on-change #(state/set-chem-rule! path (js/parseFloat (.. % -target -value)))}]
+        [:input {:type "range" :min 0 :max 1 :step 0.002 :value (->pos v)
+                 :on-change #(let [x (->val (js/parseFloat (.. % -target -value)))]
+                               ;; to the slider's own step, so the value reads cleanly
+                               (state/set-chem-rule! path (* step (js/Math.round (/ x step)))))}])
+      [:span.value (fmt v (if (< step 0.01) 3 (if (< step 1) 2 0)))]])))
 
 (defn- edn-editor
   "A fold-out editor for the rule at `key` as EDN."
@@ -270,7 +281,7 @@
    [slider "Springiness" [:bonds :give] 0 1 0.05]
    [slider "Shape" [:bonds :bend] 0 0.08 0.005]
    [slider "Current" [:water :current] 0 3 0.05]
-   [slider "Reactions" [:react :rate] 0 3 0.05]
+   [slider "Reactions" [:react :rate] 0 3 0.005 2.5]
    [slider "Instability" [:react :unstable] 0 4 0.05]
    [:div.row
     [:button {:on-click state/new-table! :title "A new random table of who pulls whom"}
