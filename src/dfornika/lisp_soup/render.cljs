@@ -5,6 +5,7 @@
   (:require ["pixi.js" :as pixi]
             [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.fluid :as fluid]
+            [dfornika.lisp-soup.membrane :as membrane]
             [dfornika.lisp-soup.palette :as palette]))
 
 (def background-color 0x05050a)
@@ -96,7 +97,9 @@
                (set! (.-blendMode light) "add")
                (set! (.-blendMode bonds) "add")
                (set! (.-blendMode sparks) "add")
-               (doseq [c [bg light motes halos bonds dots sparks ring]] (.addChild world-layer c))
+               (doseq [c [bg light motes (membrane/setup! app tex) halos bonds dots sparks ring]
+                       :when c]
+                 (.addChild world-layer c))
                (.addChild stage world-layer)
                ;; nothing drawn outside the world's edges
                (.addChild stage mask)
@@ -449,7 +452,7 @@
   `frames` is how many display frames went by. Returns the reactions
   that happened since the last call, as [tick x y burst]. `bonds` is
   how to draw the bonds: :lines, :faint or :hidden."
-  [cw steps picked frames bonds glow?]
+  [cw steps picked frames bonds glow? membranes?]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
     (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
       (let [^js wl (:world layers)
@@ -466,6 +469,7 @@
             (swap! !pixi assoc :area area)))
         (draw-light! cw)
         (move-motes! cw steps v)
+        (membrane/draw! cw v membranes? near)
         (draw-chem! cw v picked bonds glow?)
         ;; the rings sent out by taps, faint and fading
         (let [^js ring (:ring layers) {:keys [cx cy]} v]
@@ -481,10 +485,16 @@
           (move-sparks! cw frames v)
           fresh)))))
 
+(defn membranes-available?
+  "Whether this device can draw membranes (it needs WebGL 2)."
+  []
+  (some? @membrane/!m))
+
 (defn forget!
   "Forget the drawings that belong to one soup (for a new one)."
   []
   (swap! !pixi assoc :motes nil :area nil :seen nil)
+  (membrane/forget!)
   (doseq [k [:motes :dots :halos :sparks]]
     (when-let [^js layer (get-in @!pixi [:layers k])]
       (.removeChildren layer))))
