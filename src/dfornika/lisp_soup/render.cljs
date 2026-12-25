@@ -84,6 +84,7 @@
                    light  (pixi/Container.)
                    motes  (pixi/Container.)
                    bonds  (pixi/Graphics.)
+                   halos  (pixi/Container.)
                    dots   (pixi/Container.)
                    ring   (pixi/Graphics.)
                    sparks (pixi/Container.)
@@ -91,10 +92,11 @@
                    tex    (glow-texture)]
                (set! (.-blendMode motes) "add")
                (set! (.-blendMode dots) "add")
+               (set! (.-blendMode halos) "add")
                (set! (.-blendMode light) "add")
                (set! (.-blendMode bonds) "add")
                (set! (.-blendMode sparks) "add")
-               (doseq [c [bg light motes bonds dots sparks ring]] (.addChild world-layer c))
+               (doseq [c [bg light motes halos bonds dots sparks ring]] (.addChild world-layer c))
                (.addChild stage world-layer)
                ;; nothing drawn outside the world's edges
                (.addChild stage mask)
@@ -103,7 +105,7 @@
                               :texture   tex
                               :layers    {:world world-layer :bg bg :mask mask :light light
                                           :motes motes :ring ring
-                                          :bonds bonds :dots dots :sparks sparks}
+                                          :bonds bonds :halos halos :dots dots :sparks sparks}
                               :motes     nil
                               :size      nil})
                (.add (.-ticker app) (fn [ticker] (on-tick ticker)))
@@ -359,7 +361,7 @@
 (defn- draw-chem!
   "The particles as soft glowing dots tinted by kind, the bonds as faint
   lines, and a ring round each particle of the picked cluster."
-  [cw {:keys [cx cy scale]} picked bonds]
+  [cw {:keys [cx cy scale]} picked bonds glow?]
   (let [{:keys [layers texture]} @!pixi
         ^js layer (:dots layers)
         ^js g (:bonds layers)
@@ -388,6 +390,26 @@
                 sc (* 0.16 (+ 1 (* 1.6 g)))]
             (.set (.-scale s) sc sc))
           (set! (.-tint s) (nth kind-tints (aget kind i)))))
+      ;; the glow: a big faint halo round each particle, which adds up
+      ;; where they crowd, so a clump shines like a little nebula
+      (let [^js hl (:halos layers)]
+        (set! (.-visible hl) (boolean glow?))
+        (when glow?
+          (when (not= n (.-length (.-children hl)))
+            (.removeChildren hl)
+            (dotimes [_ n]
+              (let [^js s (pixi/Sprite. texture)]
+                (.set (.-anchor s) 0.5)
+                (set! (.-alpha s) 0.045)
+                (.addChild hl s))))
+          (let [hk (.-children hl)]
+            (dotimes [i n]
+              (let [^js s (aget hk i)
+                    g (if glow (aget glow i) 0)
+                    sc (* 0.8 (+ 1 (* 0.8 g)))]
+                (.set (.-position s) (aget px i) (aget py i))
+                (.set (.-scale s) sc sc)
+                (set! (.-tint s) (nth kind-tints (aget kind i))))))))
       (.clear g)
       ;; stiff bonds drawn thick, floppy tethers thin: three passes
       (let [^doubles stiff (:stiff cw)
@@ -427,7 +449,7 @@
   `frames` is how many display frames went by. Returns the reactions
   that happened since the last call, as [tick x y burst]. `bonds` is
   how to draw the bonds: :lines, :faint or :hidden."
-  [cw steps picked frames bonds]
+  [cw steps picked frames bonds glow?]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
     (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
       (let [^js wl (:world layers)
@@ -444,7 +466,7 @@
             (swap! !pixi assoc :area area)))
         (draw-light! cw)
         (move-motes! cw steps v)
-        (draw-chem! cw v picked bonds)
+        (draw-chem! cw v picked bonds glow?)
         ;; the rings sent out by taps, faint and fading
         (let [^js ring (:ring layers) {:keys [cx cy]} v]
           (doseq [{:keys [x y age] :as wave} (:waves cw)]
@@ -463,6 +485,6 @@
   "Forget the drawings that belong to one soup (for a new one)."
   []
   (swap! !pixi assoc :motes nil :area nil :seen nil)
-  (doseq [k [:motes :dots :sparks]]
+  (doseq [k [:motes :dots :halos :sparks]]
     (when-let [^js layer (get-in @!pixi [:layers k])]
       (.removeChildren layer))))

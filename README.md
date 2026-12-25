@@ -74,6 +74,8 @@ finger (or the mouse), and tap to send out a ring that shoves the
 particles it passes. Pinch and the wheel still zoom. Tap **Stir** again
 to go back to picking and panning.
 
+**Glow** (on to start with) gives every particle a big faint halo in its
+kind's colour; halos add up where particles crowd, so a clump shines.
 **Bonds** cycles how bonds are drawn: lines, faint, or hidden (they still
 hold; a tapped cluster shows its own bonds either way).
 **Looking around.** Drag to pan (the soup wraps, so you can keep going),
