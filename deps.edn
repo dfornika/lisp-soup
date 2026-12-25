@@ -1,0 +1,15 @@
+;; For the JVM side: the simulation core is portable .cljc, so its tests
+;; run here as well as under node (npm test).
+;;
+;;   clojure -X:test            run the tests on the JVM
+;;   clojure -M:lab 20000       fast-forward a soup and print how it went
+{:paths ["src"]
+ :deps  {org.clojure/clojure {:mvn/version "1.12.6"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :extra-deps  {io.github.cognitect-labs/test-runner
+                       {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn     cognitect.test-runner.api/test
+         :exec-args   {:patterns [".*-test$"]}}
+  :lab  {:extra-paths ["dev"]
+         :main-opts   ["-m" "dfornika.lisp-soup.lab"]}}}

@@ -1,0 +1,21 @@
+{:source-paths ["src" "test"]
+
+ :dependencies [[reagent "2.0.1"]]
+
+ :dev-http {8080 "public"}
+
+ :builds
+ {:app  {:target     :browser
+         :output-dir "public/js"
+         ;; relative, so the page also works under /lisp-soup/ on GitHub Pages
+         :asset-path "js"
+         ;; release files get their content's hash in their names, so a
+         ;; browser never runs an old copy after a deploy (see
+         ;; scripts/stamp-index.mjs, which points index.html at them)
+         :release    {:module-hash-names 8}
+         :modules    {:main {:init-fn dfornika.lisp-soup.app/init}}}
+
+  ;; the same .cljc tests the JVM runs (see deps.edn), run again under node
+  :test {:target    :node-test
+         :output-to "out/node-tests.js"
+         :ns-regexp "-test$"}}}

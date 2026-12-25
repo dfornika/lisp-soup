@@ -1,0 +1,106 @@
+# lisp-soup
+
+An idle art-toy where little Lisp programs live, copy themselves and
+evolve. Watch the soup drift; tap a creature to read the code it's made of.
+
+Live: https://dfornika.github.io/lisp-soup/
+
+## What you're looking at
+
+Every creature is a small program written in a tiny Lisp. Its **body is
+its code**: each list `( ... )` in the program is one segment, an
+elongated rounded bar, and a list's child lists hang off its end, joined
+by little bolts. So the body has the same shape as the code tree. Dots
+along a segment are the atoms in that list (instructions, senses,
+numbers).
+
+**Metadata sets the look; code sets the behaviour.** Metadata on a list,
+
+```clojure
+^{:hue 0.3 :len 22 :curve -0.6 :stiff 0.2 :width 8} (eat)
+```
+
+sets that segment's colour, length, bend, stiffness and thickness. Keys
+left out are filled in from a hash of the code inside the list, so the
+same code always looks the same, and a small change in the code can bend
+or recolour a limb. Stiffness matters physically too: stiff bodies swim
+more efficiently, floppy ones get carried by the water.
+
+**The code decides what it does.** Each tick a creature runs its program
+with a small step budget (each list costs a step; long programs only
+partly run):
+
+| kind | instructions |
+| --- | --- |
+| act | `(swim n)` `(turn n)` `(eat)` `(copy)` `(glow n)` `(stir n)` `(share)` |
+| sense | `light` `energy` `near` `flow` `age` `rnd` |
+| control | `do` `if` `when` `rep` |
+| math | `+` `-` `*` `max` `min` `<` `>` |
+
+`eat` turns light into energy (light comes from a few bright patches that
+drift around). `copy` copies a bit more of the creature each time it
+runs; when the copy is whole, a child is born with half its parent's
+energy. Copies are sloppy: numbers get nudged, instructions swapped,
+forms dropped, doubled or invented, and metadata drifts. Creatures die
+when they run out of energy or grow old, and a reaper keeps the soup from
+overfilling.
+
+**Plasmids.** `(share)` passes one of a creature's metadata maps to its
+nearest neighbour, the way bacteria swap plasmids, so looks can spread
+sideways between lineages without any code changing.
+
+**The water.** The soup wraps around at the edges and sits in a coarse,
+cheap fluid: a swirling background current, plus whatever the creatures
+do to it (swimming pushes water back, `stir` spins it). The faint drifting
+motes show the flow.
+
+Each soup comes from a seed (in the URL, `?seed=42`), and the whole
+simulation is deterministic, so the same seed replays the same soup.
+
+## Hand-written seeds
+
+The soup starts from five creatures in
+[`seeds.cljc`](src/dfornika/lisp_soup/seeds.cljc): a light-eating
+*drifter*, a wandering *swimmer*, a *seeker* that swims through the dark
+and stops in the light, a *whirl* that spins the water, and a *sharer*
+that hands out plasmids. When the soup runs nearly empty, a fresh seed
+creature drifts in.
+
+## Code layout
+
+The simulation is portable `.cljc` (pure functions, seeded randomness that
+gives the same numbers on the JVM and in JS). Only drawing and the page
+are `.cljs`.
+
+| file | what it does |
+| --- | --- |
+| `lang.cljc` | instruction set, interpreter with a step budget, tree helpers, the code printer |
+| `mutate.cljc` | sloppy copying and plasmid transfer |
+| `body.cljc` | program tree → segments, as plain data |
+| `fluid.cljc` | the wrap-around water grid |
+| `world.cljc` | creatures, light, one tick of the soup |
+| `rules.cljc` | every tuning number, as one EDN map |
+| `seeds.cljc` | the starting creatures, as EDN |
+| `rng.cljc` | counter-based random numbers, same on JVM and JS |
+| `render.cljs` | PixiJS drawing |
+| `ui.cljs`, `state.cljs`, `app.cljs` | the page, controls and the code panel |
+
+## Running it
+
+```sh
+npm install
+npm run dev          # http://localhost:8080 with hot reload
+npm test             # the tests under node
+clojure -X:test      # the same .cljc tests on the JVM
+clojure -M:lab 30000 # fast-forward a soup on the JVM and print how it went
+```
+
+Pushes run the tests (node and JVM) and a release build in GitHub
+Actions; pushes to `main` deploy to GitHub Pages (Settings > Pages >
+Source: GitHub Actions).
+
+## Credits
+
+The soup's loop of self-copying programs, sloppy copies and a reaper is
+borrowed from Thomas Ray's Tierra. The water follows the shape of Jos
+Stam's "stable fluids", much simplified.
