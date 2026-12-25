@@ -64,7 +64,14 @@
      :program
      ^{:len 16 :width 8}
      (do (glow 2)
-         ^{:len 22 :curve -0.4} (do (eat) (eat) (when (> energy 6) (bud))))}]")
+         ^{:len 22 :curve -0.4} (do (eat) (eat) (when (> energy 6) (bud))))}
+
+    {:name \"twins\" :hue 0.75
+     :about \"A colony of two cells on a tether: one feeds, one swims, and energy flows between them. Its daughters often stay tethered.\"
+     :program
+     ^{:stay 0.5}
+     (link (do (eat) (eat) (glow light))
+           (do (swim 3) (turn (- rnd 4)) (when (> energy 6) (copy))))}]")
 
 (defn- clean
   "Keep only the metadata that means something to the body."

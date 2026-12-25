@@ -22,6 +22,7 @@
    'if    {:kind :control :args [3 3] :doc "(if test then else): test above 0 runs then"}
    'when  {:kind :control :args [2 3] :doc "(when test & forms)"}
    'rep   {:kind :control :args [2 3] :doc "(rep n & forms): run forms n times, at most 4"}
+   'link  {:kind :control :args [1 3] :doc "hold whole cells together on long soft tethers, as a colony; runs each like do"}
    '+     {:kind :math :args [2 2]}
    '-     {:kind :math :args [2 2]}
    '*     {:kind :math :args [2 2]}
@@ -59,7 +60,8 @@
    :hue   [0.0 1.0]
    :width [2.0 14.0]
    :head  [0.0 1.0]     ; 0.5 or more: this list ends in a head
-   :angle [-150.0 180.0]})  ; the bend, in degrees, where this list joins its parent
+   :angle [-150.0 180.0]    ; the bend, in degrees, where this list joins its parent
+   :stay  [0.0 1.0]})       ; on a program's root: how often a daughter stays tethered to it
 
 (defn clamp [x lo hi] (max lo (min hi x)))
 
@@ -126,7 +128,7 @@
                 ;; a list in head position: run everything in it
                 (ev-all (cons head args))
                 (case (name head)
-                  "do"   (ev-all args)
+                  ("do" "link") (ev-all args)
                   "if"   (if (truthy? (arg args 0))
                            (ev (nth args 1 0))
                            (ev (nth args 2 0)))

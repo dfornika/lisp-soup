@@ -23,8 +23,10 @@
   and energy seeps along bonds, so a cluster swims on what its eaters
   catch. The water drags harder across a bond than along it, so a waving
   chain glides along its length like an eel. `copy` builds a copy of
-  the cluster from loose parts nearby (see `copy!`). (`bud`, `share`
-  and `bite` do nothing yet.)
+  the cluster from loose parts nearby (see `copy!`). `bite` takes a piece
+  of a neighbour of another lineage (see `bite!`). A `link` holds whole
+  cells on long soft tethers, as a colony. (`bud` and `share` do nothing
+  yet.)
 
   Particles ride the water, so the current and its swirls carry them
   and tear clusters apart, and they push back on it a little.
@@ -43,7 +45,7 @@
 
 (def kinds
   "Every kind, by its head symbol. Maths and senses share `math`."
-  '[do if when rep swim turn eat copy glow stir share bite bud math])
+  '[do if when rep swim turn eat copy glow stir share bite bud math link])
 
 (def ^:private kind-index (zipmap kinds (range)))
 
@@ -59,7 +61,7 @@
   [k]
   (let [s (nth kinds k)]
     (cond (= 'do s) 4
-          ('#{if when} s) 3
+          ('#{if when link} s) 3
           (= 'rep s) 2
           (= 'math s) 2
           :else 1)))
@@ -148,6 +150,10 @@
             :friction   0.88     ; velocity kept per tick
             :heat       0.04     ; random jostling each tick
             :max-speed  3.0}
+   :links  {:length     50       ; a link's tethers: rest length,
+            :spring     0.3      ;   how hard they pull back (times a bond's),
+            :snap       2.4      ;   stretched past this many lengths, they snap,
+            :decay      0.25}    ;   and how often they let go by themselves (times a bond's)
    :bonds  {:touch      10       ; how close two particles must be to bond
             :fuse       0.25     ; how strongly drawn they must be
             :length     11       ; a bond's rest length
@@ -188,6 +194,15 @@
             :apart      11       ; how far apart their middles sit, per √size of each
             :tie        0.004    ; how hard the tie holds them there
             :split      0.6      ; how hard they're pushed apart at the end
+            :link-cost  1.0      ; energy a daughter staying tethered costs (for its link)
+            ;; biting: `bite` takes one piece of a neighbour of another lineage
+            :bite-rate  0.08     ; chance a bite that runs is tried, each tick
+            :bite-reach 16       ; how close the prey must be
+            :bite-cost  0.15     ; energy each try costs
+            :bite-size  3        ; a branch this small (or a whole cluster) goes in one bite; else just a tip
+            :bite-gain  0.5      ; energy the biter gets per particle digested
+            :graft      0.15     ; chance an intact branch is grafted on whole, not digested
+            :digest-heat 2.0     ; heat a digested particle gets (it can't bond till it cools)
             ;; the family tree: births kept for drawing it
             :fade       2400     ; ticks an extinct branch stays in the tree
             :tree-max   1200}    ; most births kept
@@ -246,7 +261,9 @@
 
 (def ^:private form-pool
   "Every list in the seed programs, as a single-particle form."
-  (vec (mapcat (fn [{:keys [program]}] (map first (decompose program))) seeds/seeds)))
+  (into (vec (mapcat (fn [{:keys [program]}] (map first (decompose program))) seeds/seeds))
+        ;; and a few links, so colonies can come together by chance
+        (repeat 2 '(link))))
 
 ;; ---------------------------------------------------------------------
 ;; Making a soup
@@ -260,6 +277,7 @@
   (let [s (nth kinds k)]
     (cond (= 'do s) 0.8
           ('#{if when} s) 0.6
+          (= 'link s) 0.5
           (= 'rep s) 0.5
           (= 'math s) 0.45
           :else 0.3)))
@@ -294,10 +312,15 @@
             m
             (let [v (+ (kind-stiffness (kind-of form)) (* 0.5 (- (r) 0.5)))]
               (assoc m :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 v)))) 100.0))))
-        m (if (number? (:angle m)) m (assoc m :angle (rng/pick r start-angles)))]
+        m (if (number? (:angle m)) m (assoc m :angle (rng/pick r start-angles)))
+        ;; blocks of code carry a :stay: if one is a program's root, how
+        ;; often a daughter stays tethered to its parent as a colony
+        m (if (or (number? (:stay m)) (not (#{'do 'if 'when 'rep 'link} (nth kinds (kind-of form)))))
+            m
+            (assoc m :stay (if (< (r) 0.5) 0.0 (/ (Math/round (* 100.0 (* 0.5 (r)))) 100.0))))]
     (lang/make-list (seq form) m)))
 
-(declare program cluster-roots living-births)
+(declare program cluster-roots living-births cell-roots)
 
 (defn- founders
   "The soup with a birth for each seed cluster: founders, with no parent."
@@ -478,7 +501,7 @@
   way `lang/run` does, but with each action applied at the particle
   whose form it is. `ctx` holds the arrays to change."
   [{:keys [forms children ^ints parent ^doubles xs ^doubles ys ^doubles vx ^doubles vy
-           ^doubles energy ^doubles glow ^doubles heading swirls light senses acts copiers
+           ^doubles energy ^doubles glow ^doubles heading swirls light senses acts copiers biters
            w h tick C]} root]
   (let [steps (volatile! (:budget C))
         num   (fn [v] (if (number? v) v 0))
@@ -516,7 +539,7 @@
                     (if-not (symbol? head)
                       (ev-all i as)
                       (case (name head)
-                        "do"   (ev-all i as)
+                        ("do" "link") (ev-all i as)
                         "if"   (if (> (arg i as 0) 0) (ev i (nth as 1 0)) (ev i (nth as 2 0)))
                         "when" (if (> (arg i as 0) 0) (ev-all i (rest as)) 0)
                         "rep"  (let [k (clamp (Math/round (double (arg i as 0))) 0 4)]
@@ -557,8 +580,10 @@
                                  k)
                         ;; copying happens after every cluster has run
                         "copy" (do (vswap! copiers conj i) 1)
-                        ;; bud, share and bite wait for later
-                        ("bud" "share" "bite") 0
+                        ;; biting happens after copying
+                        "bite" (do (vswap! biters conj i) 1)
+                        ;; bud and share wait for later
+                        ("bud" "share") 0
                         ;; an unknown instruction still runs what's inside it
                         (ev-all i as)))))))]
       (call root))))
@@ -581,6 +606,9 @@
         m (meta form)
         m (if (number? (:stiff m))
             (assoc m :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 (+ (:stiff m) (* drift (- (r) 0.5))))))) 100.0))
+            m)
+        m (if (number? (:stay m))
+            (assoc m :stay (/ (Math/round (* 100.0 (max 0.0 (min 1.0 (+ (:stay m) (* 0.5 drift (- (r) 0.5))))))) 100.0))
             m)
         ;; the angle moves a step of 30 degrees either way, now and then
         m (if (and (number? (:angle m)) (< (r) drift))
@@ -772,6 +800,31 @@
                    (doseq [q cm] (aset vx (int q) (+ (aget vx (int q)) ux)) (aset vy (int q) (+ (aget vy (int q)) uy)))
                    (doseq [q pm] (aset vx (int q) (- (aget vx (int q)) ux)) (aset vy (int q) (- (aget vy (int q)) uy)))
                    [(wrap (+ px (/ dx 2)) w) (wrap (+ py (/ dy 2)) h)]))
+        link-k (long (kind-index 'link))
+        ;; keep the daughter: a link (a loose one near them, or a loose
+        ;; particle turned into one) takes the parent and the copy as
+        ;; its two cells. True if it found one
+        tether! (fn [c pr cr mx my lin-l pb stay]
+                  (let [reach (* 0.5 grab)
+                        found (or (nearest-loose ctx @children @claimed mx my link-k reach pr false)
+                                  (nearest-loose ctx @children @claimed mx my nil reach pr false))]
+                    (when found
+                      (let [q (int (first found))]
+                        (when-not (== (aget kind q) link-k)
+                          (let [f (lang/make-list '(link) {:stiff 0.5 :angle 180 :stay stay})]
+                            (aset kind q (int link-k))
+                            (vswap! forms assoc q f)
+                            (aset stiff q (double (stiffness f)))
+                            (aset bends q (double (bend f)))))
+                        (aset parent (int pr) q)
+                        (aset parent (int cr) q)
+                        (vswap! children assoc q [(int pr) (int cr)])
+                        (aset lin q (int lin-l))
+                        (aset gen q (aget gen (int pr)))
+                        (aset born q (int pb))
+                        (aset energy c (- (aget energy c) (double (:link-cost C))))
+                        (vswap! claimed conj q)
+                        true))))
         finish! (fn [c]
                   (let [{:keys [got lin gen pb] template :program} (get @jobs c)
                         parts (remove nil? got)
@@ -783,10 +836,21 @@
                                         :parent (when (contains? @births pb) pb)})]
                         (vswap! copies inc)
                         (doseq [q parts] (aset born (int q) (int id)))
-                        ;; the two cells part
+                        ;; the two cells part; now and then (as often as
+                        ;; the template's :stay says) they stay tethered
+                        ;; by a link, as a colony
                         (let [pr (root-of* parent c) cr (root-of* parent root)]
                           (when (not= pr cr)
-                            (let [[mx my] (split! (members pr) (members cr))]
+                            (let [pm (members pr) cm (members cr)
+                                  [px py] (centre x0 y0 pm w h)
+                                  [qx qy] (centre x0 y0 cm w h)
+                                  mx (wrap (+ px (/ (sdelta (- qx px) w) 2)) w)
+                                  my (wrap (+ py (/ (sdelta (- qy py) h) 2)) h)
+                                  stay (let [v (:stay (meta template))] (if (number? v) (double v) 0.0))
+                                  stayed? (and (pos? stay) (< (r) stay)
+                                               (>= (aget energy c) (double (:link-cost C)))
+                                               (tether! c pr cr mx my lin (or pb -1) stay))]
+                              (when-not stayed? (split! pm cm))
                               (vswap! divisions (fn [ds] (vec (take-last 32 (conj ds [tick c root mx my lin]))))))))))
                     (vswap! jobs dissoc c)))]
     ;; copies that have taken too long end with what they've got
@@ -901,12 +965,135 @@
     ;; the family tree, trimmed now and then
     (let [b @births
           b (if (zero? (mod tick 30))
-              (let [alive (-> (living-births {:n (alength parent) :parent parent :born born})
+              (let [alive (-> (living-births {:n (alength parent) :parent parent :born born :kind kind})
                               (into (keep :pb) (vals @jobs)))]
                 (prune-births b alive tick C))
               b)]
       {:jobs @jobs :births b :next-birth @next-birth :next-lin @next-lin
        :copies @copies :divisions @divisions})))
+
+(defn- nearest-prey
+  "The nearest particle within `reach` of particle `i` that's in another
+  cluster and another lineage, not hot and not part of a copy under way:
+  its index, or nil."
+  [{:keys [^doubles x0 ^doubles y0 ^ints heads ^ints nxt gx gy w h ^ints lin ^doubles heat]}
+   ^ints parent claimed i own reach]
+  (let [w (double w) h (double h) gx (long gx) gy (long gy)
+        x (aget x0 i) y (aget y0 i)
+        ci (min (dec gx) (long (Math/floor (* gx (/ x w)))))
+        cj (min (dec gy) (long (Math/floor (* gy (/ y h)))))
+        my-lin (aget lin i)
+        best (volatile! nil)
+        ring (if (and (> gx 2) (> gy 2)) 1 0)]
+    (doseq [dj (range (- ring) (inc ring)) di (range (- ring) (inc ring))]
+      (loop [q (long (aget heads (+ (mod (+ ci di) gx) (* gx (mod (+ cj dj) gy)))))]
+        (when (>= q 0)
+          (when (and (not (contains? claimed q))
+                     (< (aget heat q) 1.0)
+                     (or (zero? my-lin) (not= my-lin (aget lin q)))
+                     (not= own (root-of* parent q)))
+            (let [dx (sdelta (- (aget x0 q) x) w) dy (sdelta (- (aget y0 q) y) h)
+                  d (Math/sqrt (+ (* dx dx) (* dy dy)))]
+              (when (and (< d reach) (or (nil? @best) (< d (second @best))))
+                (vreset! best [q d]))))
+          (recur (long (aget nxt q))))))
+    (first @best)))
+
+(defn- bite!
+  "Step 3c of `step`: every particle that ran `bite` this tick may bite
+  the nearest particle of another lineage close by, for a little energy.
+  It takes one piece: a small branch, or the whole of a small cluster,
+  in one go; from anything bigger, just a tip (or, if it bites where a
+  link holds a cell, it cuts the tether and the cell drifts free). Most
+  pieces are digested: they fall apart into loose particles, hot for a
+  moment, and their energy goes to the biter. Now and then an intact
+  branch is grafted on whole instead, joining the biter's cluster and
+  lineage, code and all. Returns what happened."
+  [{:keys [r C tick biters jobs ^ints parent children forms ^ints kind ^doubles energy
+           ^doubles heat ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy w h
+           ^ints lin ^ints gen ^ints born]
+    :as ctx}]
+  (let [C C
+        link-k (long (kind-index 'link))
+        claimed (into #{} (mapcat (fn [[c j]] (cons c (remove nil? (:got j))))) jobs)
+        bites (volatile! [])
+        bitten (volatile! 0)
+        grafted (volatile! 0)
+        cut (volatile! 0)
+        cost (double (:bite-cost C))
+        members (fn [q] (cluster {:children @children} q))
+        detach! (fn [q]
+                  (let [p (aget parent q)]
+                    (when (>= p 0)
+                      (aset parent q -1)
+                      (vswap! children update p (fn [cs] (filterv #(not= q %) cs))))))]
+    (doseq [i biters]
+      (let [i (int i)]
+        (when (and (>= (aget energy i) cost) (< (r) (double (:bite-rate C))))
+          (aset energy i (- (aget energy i) cost))
+          (let [own (root-of* parent i)]
+            (when-let [q (nearest-prey ctx parent claimed i own (double (:bite-reach C)))]
+              (let [q (int q)
+                    small (long (:bite-size C))
+                    whole (members (root-of* parent q))
+                    sub (members q)
+                    tethered? (let [p (aget parent q)] (and (>= p 0) (== (aget kind p) link-k)))
+                    ;; the piece: the whole of a small cluster, a small
+                    ;; branch, or the tip at the end of a big one
+                    piece (cond (<= (count whole) small) whole
+                                (<= (count sub) small) sub
+                                tethered? nil
+                                :else (members (loop [t q] (if-let [c (peek (nth @children t))] (recur c) t))))
+                    p0 (first piece)
+                    d2 (fn [a] (let [dx (sdelta (- (aget x0 a) (aget x0 p0)) w)
+                                     dy (sdelta (- (aget y0 a) (aget y0 p0)) h)]
+                                 (+ (* dx dx) (* dy dy))))
+                    ;; where on the biter a graft could go: a particle
+                    ;; with room, close enough to hold it
+                    host (when (and piece (>= (count piece) 2) (< (r) (double (:graft C))))
+                           (->> (members own)
+                                (filter #(< (count (nth @children %)) (valence (aget kind %))))
+                                (filter #(< (d2 %) 576.0))
+                                (sort-by d2)
+                                first))]
+                (cond
+                  ;; a bite at a tether cuts it
+                  (nil? piece)
+                  (do (detach! q) (vswap! cut inc)
+                      (vswap! bites conj [tick (aget x0 q) (aget y0 q) :cut]))
+
+                  ;; graft an intact branch on whole, where the biter has room
+                  host
+                  (let [host (int host)]
+                    (detach! p0)
+                    (aset parent p0 host)
+                    (vswap! children update host conj p0)
+                    (doseq [k piece]
+                      (aset lin (int k) (aget lin own))
+                      (aset gen (int k) (aget gen own))
+                      (aset born (int k) (aget born own)))
+                    (vswap! grafted inc)
+                    (vswap! bites conj [tick (aget x0 p0) (aget y0 p0) :graft]))
+
+                  ;; digest it
+                  :else
+                  (let [gain (+ (* (double (:bite-gain C)) (count piece))
+                                (* 0.5 (reduce + (map #(aget energy (int %)) piece))))]
+                    (detach! p0)
+                    (doseq [k piece]
+                      (let [k (int k)]
+                        (doseq [c (nth @children k)] (aset parent (int c) -1))
+                        (vswap! children assoc k [])
+                        (aset parent k -1)
+                        (aset energy k (* 0.5 (aget energy k)))
+                        (aset heat k (max (aget heat k) (double (:digest-heat C))))
+                        ;; the bits scatter a little
+                        (aset vx k (+ (aget vx k) (- (r) 0.5)))
+                        (aset vy k (+ (aget vy k) (- (r) 0.5)))))
+                    (aset energy i (min (double (:cap C)) (+ (aget energy i) gain)))
+                    (vswap! bitten + (count piece))
+                    (vswap! bites conj [tick (aget x0 p0) (aget y0 p0) :digest])))))))))
+    {:bites @bites :bitten @bitten :grafted @grafted :cut @cut}))
 
 ;; ---------------------------------------------------------------------
 ;; Angles: bonds keep to their particles' angles
@@ -1033,14 +1220,34 @@
           (doseq [q path] (aset root (int q) (int r))))))
     root))
 
+(defn cell-roots
+  "For each particle, the root of its cell: its cluster, cut at every
+  link's tethers (so each cell a link holds is a cell of its own, and a
+  link at a cluster's root is a cell of one)."
+  [n ^ints parent ^ints kind]
+  (let [lk (long (kind-index 'link))
+        out (int-array n -1)]
+    (dotimes [i n]
+      (when (neg? (aget out i))
+        (let [path (loop [q i path []]
+                     (let [p (aget parent q)]
+                       (if (or (neg? p) (== (aget kind p) lk) (>= (aget out q) 0))
+                         (conj path q)
+                         (recur p (conj path q)))))
+              top (peek path)
+              r (if (>= (aget out top) 0) (aget out top) top)]
+          (doseq [q path] (aset out (int q) (int r))))))
+    out))
+
 (defn living-births
-  "The births that have a living cluster (of two particles or more) now."
-  [{:keys [n ^ints parent ^ints born]}]
+  "The births that have a living cell (of two particles or more) now: a
+  whole cluster, or one cell of a colony."
+  [{:keys [n ^ints parent ^ints born ^ints kind]}]
   (let [n (long n)
-        roots (cluster-roots n parent)
+        roots (if kind (cell-roots n parent kind) (cluster-roots n parent))
         sizes (int-array n)]
     (dotimes [i n] (let [q (aget roots i)] (aset sizes q (inc (aget sizes q)))))
-    (into #{} (keep (fn [i] (when (and (neg? (aget parent i)) (>= (aget sizes i) 2)
+    (into #{} (keep (fn [i] (when (and (== (aget roots i) i) (>= (aget sizes i) 2)
                                        (>= (aget born i) 0))
                               (aget born i))))
           (range n))))
@@ -1239,6 +1446,11 @@
         ;; the springiness slider softens every bond; each bond's own
         ;; stiffness (its child's :stiff) scales it again
         spring (* (double spring) (- 1.0 (* 0.9 give)))
+        link-kind (long (kind-index 'link))
+        link-length (double (get-in rules [:links :length] 38))
+        link-spring (double (get-in rules [:links :spring] 0.3))
+        link-snap (double (get-in rules [:links :snap] 2.4))
+        link-decay (double (get-in rules [:links :decay] 1.0))
         ^doubles stiff (or (:stiff world) (double-array n 0.5))
         heat-k (double (get-in rules [:forces :heat] 0.0))
         r     (rng/stream (:seed world) 104 tick)
@@ -1355,9 +1567,15 @@
                   dy (- (aget y0 j) (aget y0 i))
                   dy (cond (> dy hh) (- dy h) (< dy (- hh)) (+ dy h) :else dy)
                   d  (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))
-                  st (aget stiff j)]
-              ;; a floppy tether stretches further before it snaps
-              (if (or (> d (* snap length (+ 1.0 (* 0.8 (- 1.0 st))))) (< (r) (* decay (aget strain j) (+ 1.0 (* 4.0 (aget heat j))))))
+                  st (aget stiff j)
+                  ;; a link holds its cells on long soft tethers
+                  tether? (== (aget kind i) link-kind)
+                  rest-l (if tether? link-length (double length))
+                  limit (if tether?
+                          (* link-snap link-length)
+                          ;; a floppy bond stretches further before it snaps
+                          (* snap length (+ 1.0 (* 0.8 (- 1.0 st)))))]
+              (if (or (> d limit) (< (r) (* decay (if tether? link-decay 1.0) (aget strain j) (+ 1.0 (* 4.0 (aget heat j))))))
                 (do (aset parent j -1)
                     (vswap! children update i (fn [cs] (filterv #(not= j %) cs)))
                     (vswap! broken inc))
@@ -1365,7 +1583,7 @@
                       ;; how fast the bond is stretching (last tick's speeds)
                       sv (+ (* ux (- (aget v0x j) (aget v0x i)))
                             (* uy (- (aget v0y j) (aget v0y i))))
-                      k (+ (* spring (+ 0.15 (* 0.85 st)) (- d length)) (* damp sv))]
+                      k (+ (* spring (if tether? link-spring 1.0) (+ 0.15 (* 0.85 st)) (- d rest-l)) (* damp sv))]
                   (aset vx j (- (aget vx j) (* k ux)))
                   (aset vy j (- (aget vy j) (* k uy)))
                   (aset vx i (+ (aget vx i) (* k ux)))
@@ -1403,6 +1621,7 @@
             swirls  (volatile! [])
             acts    (volatile! {})
             copiers (volatile! #{})
+            biters  (volatile! #{})
             copying (volatile! nil)
             ^ints lin (aclone ^ints (:lin world))
             ^ints gen (aclone ^ints (:gen world))
@@ -1412,7 +1631,7 @@
             ctx     {:acts acts :forms @forms :children @children :parent parent
                      :xs x0 :ys y0 :vx vx :vy vy :energy energy :glow glow :heading heading
                      :swirls swirls :light light :senses senses :w w :h h :tick tick :C C
-                     :copiers copiers}]
+                     :copiers copiers :biters biters}]
         (dotimes [i n]
           (when (neg? (aget parent i))
             (run-cluster! ctx i)))
@@ -1431,10 +1650,23 @@
                          :energy energy :x0 x0 :y0 y0 :vx vx :vy vy :stiff stiff-out
                          :lin lin :gen gen :born born :births (:births world {}) :bends bend-out
                          :next-birth (:next-birth world 0) :next-lin (:next-lin world 1)
-                         :copies (:copies world 0) :divisions (:divisions world [])
+                         :copies (:copies world 0)
+     :bitten (:bitten world 0)
+     :grafted (:grafted world 0) :divisions (:divisions world [])
                          :touch2 touch2 :w w :h h :gx gx :gy gy :cells cells :heads heads :nxt nxt
                          :heat heat}))
-        ;; 3c. a person's taps send rings through the soup
+        ;; 3c. biting
+        (let [{:keys [bites bitten grafted cut]}
+              (bite! {:r r :C C :tick tick :biters (sort @biters) :jobs (:jobs @copying)
+                      :parent parent :children children :forms forms :kind kind
+                      :energy energy :heat heat :x0 x0 :y0 y0 :vx vx :vy vy :w w :h h
+                      :lin lin :gen gen :born born :gx gx :gy gy :heads heads :nxt nxt})]
+          (vswap! copying assoc
+                  :bites (let [old (:bites world [])] (if (empty? bites) old (vec (take-last 32 (into old bites)))))
+                  :bitten (+ (:bitten world 0) bitten)
+                  :grafted (+ (:grafted world 0) grafted)
+                  :cut (+ (:cut world 0) cut)))
+        ;; 3d. a person's taps send rings through the soup
         (vswap! copying assoc
                 :waves (push-waves! (:waves world []) (:inputs world) n x0 y0 vx vy w h)
                 :inputs [])
@@ -1569,6 +1801,8 @@
      ;; clusters of three or more, the biggest of them, and the most
      ;; generations any particle is from its lineage's founder
      :copies (:copies world 0)
+     :bitten (:bitten world 0)
+     :grafted (:grafted world 0)
      :lineages (count families)
      :top-lineages (vec (take 5 (sort-by (comp - val) families)))
      :max-gen (if gen (reduce max 0 (seq gen)) 0)}))

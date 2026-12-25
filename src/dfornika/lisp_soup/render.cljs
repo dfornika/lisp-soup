@@ -84,6 +84,8 @@
                    bg     (pixi/Graphics.)
                    light  (pixi/Container.)
                    motes  (pixi/Container.)
+                   colonies (pixi/Container.)
+                   tethers (pixi/Graphics.)
                    bonds  (pixi/Graphics.)
                    halos  (pixi/Container.)
                    dots   (pixi/Container.)
@@ -97,7 +99,9 @@
                (set! (.-blendMode light) "add")
                (set! (.-blendMode bonds) "add")
                (set! (.-blendMode sparks) "add")
-               (doseq [c [bg light motes (membrane/setup! app tex) halos bonds dots sparks ring]
+               (set! (.-blendMode colonies) "add")
+               (set! (.-blendMode tethers) "add")
+               (doseq [c [bg light motes colonies (membrane/setup! app tex) halos tethers bonds dots sparks ring]
                        :when c]
                  (.addChild world-layer c))
                (.addChild stage world-layer)
@@ -107,7 +111,7 @@
                (reset! !pixi {:app       app
                               :texture   tex
                               :layers    {:world world-layer :bg bg :mask mask :light light
-                                          :motes motes :ring ring
+                                          :motes motes :ring ring :colonies colonies :tethers tethers
                                           :bonds bonds :halos halos :dots dots :sparks sparks}
                               :motes     nil
                               :size      nil})
@@ -445,6 +449,93 @@
                                  :size 0.08 :flash false}))))))
 
 ;; ---------------------------------------------------------------------
+;; Colonies, and bites
+
+(def ^:private link-kind (.indexOf (clj->js (map str chem/kinds)) "link"))
+
+(defn- draw-colonies!
+  "Colonies: the long soft tethers a link holds its cells on, always
+  drawn, and a soft glow over every particle a link holds, one more for
+  each link above it, the outer ones bigger and fainter, so cells inside
+  colonies inside bigger colonies show as glows within glows."
+  [cw {:keys [cx cy scale]}]
+  (let [{:keys [layers texture]} @!pixi
+        ^js g (:tethers layers)
+        ^js layer (:colonies layers)
+        {:keys [n w h ^ints kind ^ints parent ^ints lin]} cw
+        ^doubles xs (:x cw) ^doubles ys (:y cw)
+        kids (.-children layer)
+        used (volatile! 0)]
+    (.clear g)
+    (dotimes [j n]
+      (let [i (aget parent j)]
+        (when (and (>= i 0) (== (aget kind i) link-kind))
+          ;; a tether
+          (let [x1 (near cx (aget xs i) w) y1 (near cy (aget ys i) h)
+                x2 (near cx (aget xs j) w) y2 (near cy (aget ys j) h)]
+            (-> g (.moveTo x1 y1) (.lineTo x2 y2)
+                (.stroke #js {:width (max (/ 1.0 scale) 1.1) :color (lineage-tint (aget lin j)) :alpha 0.38 :cap "round"}))))
+        ;; how many links hold this particle, from the outermost in
+        (let [depth (loop [q j d 0 k 0]
+                      (let [p (aget parent q)]
+                        (if (or (neg? p) (> k 64))
+                          d
+                          (recur p (if (== (aget kind p) link-kind) (inc d) d) (inc k)))))]
+          (dotimes [level depth]
+            (let [k @used
+                  ^js s (or (aget kids k)
+                            (let [^js s (pixi/Sprite. texture)]
+                              (.set (.-anchor s) 0.5)
+                              (.addChild layer s)
+                              s))
+                  ;; level 0 is the outermost colony: biggest and faintest
+                  sc (- 2.4 (* 0.6 (min 2 level)))]
+              (vswap! used inc)
+              (set! (.-visible s) true)
+              (.set (.-position s) (near cx (aget xs j) w) (near cy (aget ys j) h))
+              (.set (.-scale s) sc sc)
+              (set! (.-alpha s) (+ 0.025 (* 0.015 (min 2 level))))
+              (set! (.-tint s) (lineage-tint (aget lin j))))))))
+    (loop [k @used]
+      (when (< k (.-length kids))
+        (set! (.-visible ^js (aget kids k)) false)
+        (recur (inc k))))))
+
+(defn- new-bites
+  "Bites since the last frame drew."
+  [cw]
+  (let [seen (:seen-bite @!pixi)
+        bs   (:bites cw)
+        seen (if (and seen (> seen (:tick cw))) -1 (or seen -1))
+        fresh (filterv (fn [[t]] (> t seen)) bs)]
+    (swap! !pixi assoc :seen-bite (if (seq bs) (max seen (first (peek bs))) seen))
+    fresh))
+
+(def ^:private bite-tints
+  {:digest [0xff6b5a 0xffb08a] :graft [0x8affc1 0xd6ffe8] :cut [0xbcd4ff 0xffffff]})
+
+(defn- spawn-bite!
+  "A quick snap of sparks where something was bitten: red where it was
+  digested, green where a branch was grafted on, pale blue where a
+  tether was cut."
+  [x y what]
+  (let [{:keys [layers texture]} @!pixi
+        ^js layer (:sparks layers)
+        [a b] (get bite-tints what [0xffffff 0xffffff])]
+    (when-let [^js s (spark-sprite! layer texture)]
+      (set! (.-visible s) true)
+      (set! (.-tint s) a)
+      (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0 :max 14 :size 0.45 :flash true}))
+    (dotimes [_ 6]
+      (when-let [^js s (spark-sprite! layer texture)]
+        (let [ang (* 2 js/Math.PI (js/Math.random))
+              sp (+ 0.6 (js/Math.random))]
+          (set! (.-visible s) true)
+          (set! (.-tint s) b)
+          (set! (.-spark s) #js {:x x :y y :vx (* sp (js/Math.cos ang)) :vy (* sp (js/Math.sin ang))
+                                 :life 0 :max (+ 10 (* 10 (js/Math.random))) :size 0.07 :flash false}))))))
+
+;; ---------------------------------------------------------------------
 ;; Chemistry
 
 (defn- draw-light!
@@ -582,9 +673,13 @@
         (draw-light! cw)
         (move-motes! cw steps v)
         (let [roots (chem/cluster-roots (:n cw) (:parent cw))
+              cells (chem/cell-roots (:n cw) (:parent cw) (:kind cw))
               divs  (dividing cw roots v)
               cells? (and membranes? (membrane/ready?))]
-          (membrane/draw! cw v membranes? near roots divs)
+          (draw-colonies! cw v)
+          (membrane/draw! cw v membranes? near cells divs)
+          (doseq [[_ x y what] (new-bites cw)]
+            (spawn-bite! x y what))
           (draw-chem! cw v picked bonds glow?)
           (when-not cells? (draw-links! divs scale))
           (draw-family! cw roots lit v)
@@ -623,8 +718,8 @@
 (defn forget!
   "Forget the drawings that belong to one soup (for a new one)."
   []
-  (swap! !pixi assoc :motes nil :area nil :seen nil :seen-div nil)
+  (swap! !pixi assoc :motes nil :area nil :seen nil :seen-div nil :seen-bite nil)
   (membrane/forget!)
-  (doseq [k [:motes :dots :halos :sparks]]
+  (doseq [k [:motes :dots :halos :sparks :colonies]]
     (when-let [^js layer (get-in @!pixi [:layers k])]
       (.removeChildren layer))))
