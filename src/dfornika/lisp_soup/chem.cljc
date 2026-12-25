@@ -93,6 +93,46 @@
           (aset a (+ j (* n i)) (if (number? v) (max -1.0 (min 1.0 (double v))) 0.0)))))
     a))
 
+(def ^:private math-heads '[+ - < > min max])
+
+(defn random-reactions
+  "A list of reactions from rng stream `r`, as EDN. Each says: when a
+  particle of kind :when (first) touches one of kind :when (second), with
+  one of kind :near close by if :near isn't nil, they react. They turn
+  into the kinds in :makes, let go of every bond they hold if :snap is
+  true, and release :burst of energy: a shove outward on everything
+  nearby, a ripple in the water, heat, and sparks."
+  [r]
+  (vec (for [_ (range 22)]
+         (let [a (rng/pick r kinds)
+               b (rng/pick r kinds)
+               change (fn [k] (if (< (r) 0.55) (rng/pick r kinds) k))]
+           {:when  [a b]
+            :near  (when (< (r) 0.3) (rng/pick r kinds))
+            :makes [(change a) (change b)]
+            :burst (/ (Math/round (double (* 10 (+ 0.4 (* 1.8 (r)))))) 10.0)
+            :snap  (< (r) 0.5)}))))
+
+(defn- reaction-index
+  "For every pair of kinds, the first reaction they take part in (its
+  position in `reactions`), or -1: a flat array, row-major."
+  [reactions]
+  (let [nk (count kinds)
+        a  (int-array (* nk nk) -1)]
+    (doseq [[ri {[x y] :when}] (map-indexed vector (reverse reactions))]
+      (let [i (kind-index x) j (kind-index y)]
+        (when (and i j)
+          (aset a (+ j (* nk i)) (int (- (count reactions) 1 ri))))))
+    a))
+
+(defn- retype
+  "`form` with its head changed to kind `k`'s symbol (a random maths
+  symbol for `math`)."
+  [form k r]
+  (let [s (nth kinds k)
+        head (if (= 'math s) (rng/pick r math-heads) s)]
+    (lang/make-list (cons head (rest form)) (meta form))))
+
 ;; ---------------------------------------------------------------------
 ;; Rules
 
@@ -125,6 +165,17 @@
             :seep       0.05     ; share of the difference that flows along a bond each tick
             :stir       0.01     ; how hard stir swirls the water
             :across     0.12}    ; extra drag across a bond, on top of friction
+   :react  {:rate       0.6      ; slider: chance a touching reacting pair reacts, per tick
+            :unstable   1.0      ; slider: how much bigger clusters strain and crack
+            :strain     30       ; a cluster this size feels the strain double
+            :push       1.5      ; outward shove per unit of burst
+            :reach      34       ; how far a burst reaches
+            :ripple     0.5      ; how hard it shoves the water
+            :heat       0.5      ; heat per unit of burst, near it
+            :cool       0.95     ; heat kept per tick
+            :jostle     0.5      ; jostling per unit of heat
+            :hot-rate   2.0      ; reactions this much likelier per unit of heat
+            :melt       1.5}     ; how much heat weakens a particle's pull (and it can't bond when hot)
    :light  {:patches    4        ; soft bright patches that drift about
             :base       0.05}    ; light everywhere else
    :water  {:current    1.0      ; slider: scales the background current
@@ -222,14 +273,16 @@
                                        (if (neg? p) ch (update ch p conj i))))
                           (vec (repeat n [])) (range n))
          table (random-table (rng/stream seed 102))
+         reactions (random-reactions (rng/stream seed 106))
          base  (fluid/background-modes (rng/stream seed 103) modes strength)
          fluid (fluid/make nx ny cell base)]
-     {:seed seed :tick 0 :rules (assoc rs :table table)
+     {:seed seed :tick 0 :rules (assoc rs :table table :reactions reactions)
       :w W :h H :n n
       :x xs :y ys
       :vx (double-array n) :vy (double-array n)
       :energy (double-array n (double (get-in rs [:code :start])))
       :glow (double-array n)
+      :heat (double-array n)
       :heading (double-array (map (fn [_] (* tau (r))) all))
       :forms (mapv :form all)
       :kind (int-array (map #(kind-of (:form %)) all))
@@ -237,7 +290,7 @@
       :children children
       :fluid (assoc-in fluid [:modes] (mapv #(update % :amp * (get-in rs [:water :current])) base))
       :base-modes base
-      :formed 0 :broken 0})))
+      :formed 0 :broken 0 :reacted 0 :events []})))
 
 ;; ---------------------------------------------------------------------
 ;; Trees
@@ -406,6 +459,27 @@
 ;; ---------------------------------------------------------------------
 ;; One tick
 
+(defn- cluster-sizes
+  "For each particle, how many particles its cluster has."
+  [n ^ints parent]
+  (let [root (int-array n -1)
+        size (int-array n)]
+    (dotimes [i n]
+      (when (neg? (aget root i))
+        ;; climb to the root, then mark the way back down
+        (let [path (loop [q i path []]
+                     (let [p (aget parent q)]
+                       (if (or (neg? p) (>= (aget root q) 0))
+                         (conj path q)
+                         (recur p (conj path q)))))
+              top  (peek path)
+              r    (if (>= (aget root top) 0) (aget root top) top)]
+          (doseq [q path] (aset root (int q) (int r))))))
+    (dotimes [i n] (aset size (aget root i) (inc (aget size (aget root i)))))
+    (let [out (int-array n)]
+      (dotimes [i n] (aset out i (aget size (aget root i))))
+      out)))
+
 (defn- kernel
   "Particle-life force at distance r for attraction a: a push closer
   than r-min, then a tent of height a out to r-max."
@@ -414,13 +488,141 @@
     (- (/ r r-min) 1.0)
     (* a (- 1.0 (/ (Math/abs (double (- (* 2 r) r-max r-min))) (- r-max r-min))))))
 
+(defn- pull-and-push!
+  "Step 1 of `step`: every particle pulls and pushes its neighbours (into
+  `vx`, `vy`), offers to bond with the ones it touches, and notes which
+  touching pairs could react and which kinds are near each particle.
+  Its own function so the JVM will compile it: one huge method never is."
+  [{:keys [n ^doubles x0 ^doubles y0 ^ints kind ^ints cells gx gy
+           ^ints parent ^ints nkids ^ints heads ^ints nxt hw hh
+           w h rmax2 r-min r-max span
+           ^doubles m f nk touch2 fuse
+           ^doubles vx ^doubles vy ^ints near-kinds ^ints rx offers touches
+           ^doubles heat melt]}]
+  (let [n (long n) gx (long gx) gy (long gy) nk (long nk)
+        hw (double hw) hh (double hh) w (double w) h (double h)
+        rmax2 (double rmax2) r-min (double r-min) r-max (double r-max) span (double span)
+        f (double f) touch2 (double touch2) fuse (double fuse) melt (double melt)]
+    (dotimes [i n]
+      (let [xi (aget x0 i) yi (aget y0 i) ki (long (aget kind i))
+            row (* nk ki)
+            c  (long (aget cells i))
+            ci (rem c gx) cj (quot c gx)
+            pi (long (aget parent i))
+            hot (aget heat i)
+            ;; heat loosens a particle: it's pulled less, and too hot to bond
+            pull (/ 1.0 (+ 1.0 (* melt hot)))
+            room? (and (< (aget nkids i) (valence ki)) (< hot 1.0))]
+        (dotimes [dj 3]
+          (let [cy (let [v (+ cj dj -1)] (if (< v 0) (+ v gy) (if (>= v gy) (- v gy) v)))
+                ;; a world only one or two cells high sees a row twice
+                skip-row? (and (< gy 3) (pos? dj)
+                               (== cy (let [v (dec cj)] (if (< v 0) (+ v gy) v))))]
+            (when-not skip-row?
+              (dotimes [di 3]
+                (let [cx (let [v (+ ci di -1)] (if (< v 0) (+ v gx) (if (>= v gx) (- v gx) v)))
+                      skip? (and (< gx 3) (pos? di)
+                                 (== cx (let [v (dec ci)] (if (< v 0) (+ v gx) v))))]
+                  (when-not skip?
+                    (loop [j (long (aget heads (+ cx (* gx cy))))]
+                      (when (>= j 0)
+                        (when-not (or (== i j) (== pi j) (== (aget parent j) i))
+                          (let [dx (- (aget x0 j) xi)
+                                dx (if (> dx hw) (- dx w) (if (< dx (- hw)) (+ dx w) dx))
+                                dy (- (aget y0 j) yi)
+                                dy (if (> dy hh) (- dy h) (if (< dy (- hh)) (+ dy h) dy))
+                                r2 (+ (* dx dx) (* dy dy))]
+                            (when (and (< r2 rmax2) (> r2 1e-9))
+                              (let [r (Math/sqrt r2)
+                                    a (aget m (+ (aget kind j) row))
+                                    a (if (pos? a) (* a pull) a)
+                                    kern (if (< r r-min)
+                                           (- (/ r r-min) 1.0)
+                                           (* a (- 1.0 (/ (Math/abs (- (* 2.0 r) r-max r-min)) span))))
+                                    k (/ (* f kern) r)]
+                                (aset vx i (+ (aget vx i) (* k dx)))
+                                (aset vy i (+ (aget vy i) (* k dy)))
+                                (aset near-kinds i (int (bit-or (aget near-kinds i) (bit-shift-left 1 (aget kind j)))))
+                                ;; each way round: [a b] reacts when an a touches a b
+                                (when (and (< r2 touch2)
+                                           (>= (aget rx (+ (aget kind j) row)) 0))
+                                  (vswap! touches conj [i j]))
+                                ;; touching, drawn together, and I have room:
+                                ;; offer to take j as my child
+                                (when (and room? (< r2 touch2) (> a fuse) (< (aget heat j) 1.0)
+                                           (neg? (aget parent j)))
+                                  (vswap! offers conj [i j]))))))
+                        (recur (long (aget nxt j)))))))))))))))
+
+(defn- react!
+  "Step 2b of `step`: touching pairs react, by the soup's reaction table."
+  [{:keys [r R reactions ^ints kind ^doubles heat ^doubles strain ^ints near-kinds ^ints rx
+           nk used forms events ripples trim! unbond! ^doubles x0 ^doubles y0
+           ^doubles vx ^doubles vy ^ints cells gx gy ^ints heads ^ints nxt
+           hw hh w h touches]}]
+  (doseq [[i j] touches]
+      (when-not (or (@used i) (@used j))
+        (let [ri (aget rx (+ (aget kind j) (* nk (aget kind i))))]
+          (when (>= ri 0)
+            (let [{:keys [near makes burst snap]} (nth reactions ri)
+                  ck (when near (kind-index near))
+                  chance (* (:rate R)
+                            (+ 1.0 (* (:hot-rate R) (+ (aget heat i) (aget heat j))))
+                            (* 0.5 (+ (aget strain i) (aget strain j)))
+                            0.05)]
+              (when (and (or (nil? ck) (not (zero? (bit-and (aget near-kinds i) (bit-shift-left 1 ck)))))
+                         (< (r) chance))
+                (vswap! used conj i j)
+                (let [[ma mb] makes
+                      ka (or (kind-index ma) (aget kind i))
+                      kb (or (kind-index mb) (aget kind j))
+                      burst (double (or burst 1.0))
+                      cx (aget x0 i) cy (aget y0 i)]
+                  (when (not= ka (aget kind i))
+                    (aset kind i (int ka))
+                    (vswap! forms update i retype ka r)
+                    (trim! i))
+                  (when (not= kb (aget kind j))
+                    (aset kind j (int kb))
+                    (vswap! forms update j retype kb r)
+                    (trim! j))
+                  (when snap (unbond! i) (unbond! j))
+                  (vswap! events conj [cx cy burst])
+                  ;; the burst: shove everything near outward, and heat it
+                  (let [reach (double (:reach R))
+                        c (long (aget cells i))
+                        ci (rem c gx) cj (quot c gx)]
+                    (dotimes [dj 3]
+                      (dotimes [di 3]
+                        (let [ccx (mod (+ ci di -1) gx) ccy (mod (+ cj dj -1) gy)]
+                          (loop [q (long (aget heads (+ ccx (* gx ccy))))]
+                            (when (>= q 0)
+                              (let [dx (- (aget x0 q) cx)
+                                    dx (if (> dx hw) (- dx w) (if (< dx (- hw)) (+ dx w) dx))
+                                    dy (- (aget y0 q) cy)
+                                    dy (if (> dy hh) (- dy h) (if (< dy (- hh)) (+ dy h) dy))
+                                    d  (Math/sqrt (+ (* dx dx) (* dy dy)))]
+                                (when (< d reach)
+                                  (let [fall (- 1.0 (/ d reach))
+                                        k (/ (* (:push R) burst fall) (max d 2.0))]
+                                    (aset vx q (+ (aget vx q) (* k dx)))
+                                    (aset vy q (+ (aget vy q) (* k dy)))
+                                    (aset heat q (+ (aget heat q) (* (:heat R) burst fall))))))
+                              (recur (long (aget nxt q)))))))))
+                  ;; and a ring of shoves into the water: a ripple
+                  (dotimes [k 8]
+                    (let [a (* k (/ tau 8))
+                          ux (Math/cos a) uy (Math/sin a)
+                          rp (* (:ripple R) burst)]
+                      (vswap! ripples conj [(+ cx (* 10 ux)) (+ cy (* 10 uy)) (* rp ux) (* rp uy)])))))))))))
+
 (defn step
   "The soup one tick later."
   [{:keys [n ^ints kind children fluid tick] :as world}]
   (let [rules (:rules world)
         {:keys [strength force friction max-speed]} (:forces rules)
         {:keys [touch fuse length spring snap decay]} (:bonds rules)
-        heat  (double (get-in rules [:forces :heat] 0.0))
+        heat-k (double (get-in rules [:forces :heat] 0.0))
         r     (rng/stream (:seed world) 104 tick)
         {:keys [carry push-back]} (:water rules)
         n     (long n)
@@ -453,53 +655,61 @@
         rmax2 (* r-max r-max)
         ;; children counts, so bonding can check for a free slot
         ^ints nkids (int-array (map count children))
-        offers (volatile! [])]
+        offers (volatile! [])
+        ;; reactions: who's touching whom, and which kinds are near each
+        ^ints rx (reaction-index (:reactions rules))
+        ^ints near-kinds (int-array n)
+        touches (volatile! [])]
     ;; 1. pull and push between neighbours
-    (dotimes [i n]
-      (let [xi (aget x0 i) yi (aget y0 i) ki (long (aget kind i))
-            row (* nk ki)
-            c  (long (aget cells i))
-            ci (rem c gx) cj (quot c gx)
-            pi (long (aget parent i))
-            room? (< (aget nkids i) (valence ki))]
-        (dotimes [dj 3]
-          (let [cy (let [v (+ cj dj -1)] (if (< v 0) (+ v gy) (if (>= v gy) (- v gy) v)))
-                ;; a world only one or two cells high sees a row twice
-                skip-row? (and (< gy 3) (pos? dj)
-                               (== cy (let [v (dec cj)] (if (< v 0) (+ v gy) v))))]
-            (when-not skip-row?
-              (dotimes [di 3]
-                (let [cx (let [v (+ ci di -1)] (if (< v 0) (+ v gx) (if (>= v gx) (- v gx) v)))
-                      skip? (and (< gx 3) (pos? di)
-                                 (== cx (let [v (dec ci)] (if (< v 0) (+ v gx) v))))]
-                  (when-not skip?
-                    (loop [j (long (aget heads (+ cx (* gx cy))))]
-                      (when (>= j 0)
-                        (when-not (or (== i j) (== pi j) (== (aget parent j) i))
-                          (let [dx (- (aget x0 j) xi)
-                                dx (if (> dx hw) (- dx w) (if (< dx (- hw)) (+ dx w) dx))
-                                dy (- (aget y0 j) yi)
-                                dy (if (> dy hh) (- dy h) (if (< dy (- hh)) (+ dy h) dy))
-                                r2 (+ (* dx dx) (* dy dy))]
-                            (when (and (< r2 rmax2) (> r2 1e-9))
-                              (let [r (Math/sqrt r2)
-                                    a (aget m (+ (aget kind j) row))
-                                    kern (if (< r r-min)
-                                           (- (/ r r-min) 1.0)
-                                           (* a (- 1.0 (/ (Math/abs (- (* 2.0 r) r-max r-min)) span))))
-                                    k (/ (* f kern) r)]
-                                (aset vx i (+ (aget vx i) (* k dx)))
-                                (aset vy i (+ (aget vy i) (* k dy)))
-                                ;; touching, drawn together, and I have room:
-                                ;; offer to take j as my child
-                                (when (and room? (< r2 touch2) (> a fuse)
-                                           (neg? (aget parent j)))
-                                  (vswap! offers conj [i j]))))))
-                        (recur (long (aget nxt j)))))))))))))
-    ;; 2. bonds: springs, and bonds that are new or that snap
-    (let [children (volatile! children)
+    (pull-and-push! {:n n :x0 x0 :y0 y0 :kind kind :cells cells :gx gx :gy gy
+                     :parent parent :nkids nkids :heads heads :nxt nxt :hw hw :hh hh
+                     :w w :h h :rmax2 rmax2 :r-min r-min :r-max r-max :span span
+                     :m m :f f :nk nk :touch2 touch2 :fuse fuse
+                     :vx vx :vy vy :near-kinds near-kinds :rx rx :offers offers :touches touches
+                     :heat (:heat world) :melt (get-in rules [:react :melt] 0.0)})
+    ;; 2. bonds: springs, and bonds that are new or that snap. A big
+    ;; cluster strains: its bonds let go more often, and its particles
+    ;; react more readily
+    (let [R (:react rules)
+          ^doubles strain (let [sizes (cluster-sizes n parent)
+                                 k (double (:unstable R))
+                                 s0 (double (:strain R))
+                                 a (double-array n)]
+                            (dotimes [i n]
+                              (let [q (/ (aget ^ints sizes i) s0)]
+                                (aset a i (+ 1.0 (* k q q)))))
+                            a)
+          children (volatile! children)
           formed (volatile! 0)
-          broken (volatile! 0)]
+          broken (volatile! 0)
+          ^doubles heat (let [a (aclone ^doubles (:heat world))
+                                cool (double (:cool R))]
+                            (dotimes [i n] (aset a i (* cool (aget a i))))
+                            a)
+            reactions (:reactions rules)
+            ^ints kind (aclone kind)
+            forms   (volatile! (:forms world))
+            events  (volatile! [])
+            ripples (volatile! [])
+            used    (volatile! #{})
+            unbond! (fn [q]
+                      (let [p (aget parent q)]
+                        (when (>= p 0)
+                          (aset parent q -1)
+                          (vswap! children update p (fn [cs] (filterv #(not= q %) cs)))
+                          (vswap! broken inc)))
+                      (doseq [c (nth @children q)]
+                        (aset parent (int c) -1)
+                        (vswap! broken inc))
+                      (vswap! children assoc q []))
+            ;; a particle whose new kind holds fewer children lets the rest go
+            trim!   (fn [q]
+                      (let [cs (nth @children q) v (valence (aget kind q))]
+                        (when (> (count cs) v)
+                          (doseq [c (drop v cs)]
+                            (aset parent (int c) -1)
+                            (vswap! broken inc))
+                          (vswap! children assoc q (vec (take v cs))))))]
       ;; new bonds, in order; skip any that would close a loop
       (doseq [[i j] @offers]
         (when (and (neg? (aget parent j))
@@ -517,7 +727,7 @@
                   dy (- (aget y0 j) (aget y0 i))
                   dy (cond (> dy hh) (- dy h) (< dy (- hh)) (+ dy h) :else dy)
                   d  (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))]
-              (if (or (> d (* snap length)) (< (r) decay))
+              (if (or (> d (* snap length)) (< (r) (* decay (aget strain j) (+ 1.0 (* 4.0 (aget heat j))))))
                 (do (aset parent j -1)
                     (vswap! children update i (fn [cs] (filterv #(not= j %) cs)))
                     (vswap! broken inc))
@@ -526,6 +736,12 @@
                   (aset vy j (- (aget vy j) (* k dy)))
                   (aset vx i (+ (aget vx i) (* k dx)))
                   (aset vy i (+ (aget vy i) (* k dy)))))))))
+      ;; 2b. reactions between touching particles
+      (react! {:r r :R R :reactions reactions :kind kind :heat heat :strain strain
+               :near-kinds near-kinds :rx rx :nk nk :used used :forms forms :events events
+               :ripples ripples :trim! trim! :unbond! unbond! :x0 x0 :y0 y0 :vx vx :vy vy
+               :cells cells :gx gx :gy gy :heads heads :nxt nxt :hw hw :hh hh :w w :h h
+               :touches @touches})
       ;; 3. every cluster runs its code
       (let [C       (:code rules)
             ^doubles energy (aclone ^doubles (:energy world))
@@ -548,7 +764,7 @@
                         :rnd  (* 9 (r))))
             swirls  (volatile! [])
             acts    (volatile! {})
-            ctx     {:acts acts :forms (:forms world) :children @children :parent parent
+            ctx     {:acts acts :forms @forms :children @children :parent parent
                      :xs x0 :ys y0 :vx vx :vy vy :energy energy :glow glow :heading heading
                      :swirls swirls :light light :senses senses :w w :h h :tick tick :C C}]
         (dotimes [i n]
@@ -570,8 +786,9 @@
             kids @children
             pushes (volatile! [])]
         (dotimes [i n]
-          (let [ux (+ (* friction (aget vx i)) (* heat (- (r) 0.5)))
-                uy (+ (* friction (aget vy i)) (* heat (- (r) 0.5)))
+          (let [jig (+ heat-k (* (:jostle R) (aget heat i)))
+                ux (+ (* friction (aget vx i)) (* jig (- (r) 0.5)))
+                uy (+ (* friction (aget vy i)) (* jig (- (r) 0.5)))
                 ;; bonded: lose more of the sideways part of the velocity
                 [ux uy] (if (or (>= (aget parent i) 0) (seq (nth kids i)))
                           (let [[ax ay] (facing x0 y0 parent kids heading w h i)
@@ -593,13 +810,19 @@
                :tick (inc tick)
                :x xs :y ys :vx vx :vy vy
                :energy energy :glow glow :heading heading
+               :heat heat :kind kind :forms @forms
+               :reacted (+ (:reacted world 0) (count @events))
+               ;; the last few reactions, for the sparks and the sound
+               :events (let [old (:events world)
+                             new (mapv (fn [[x y b]] [tick x y b]) @events)]
+                         (if (empty? new) old (vec (take-last 64 (into old new)))))
                :acts @acts
                :parent parent
                :children @children
                :matrix m
                :formed (+ (:formed world) @formed)
                :broken (+ (:broken world) @broken)
-               :fluid (fluid/step fluid tick @pushes @swirls (:water rules))))))))
+               :fluid (fluid/step fluid tick (into @pushes @ripples) @swirls (:water rules))))))))
 
 
 (defn run [world k] (reduce (fn [w _] (step w)) world (range k)))
@@ -648,5 +871,6 @@
      :biggest (reduce max 0 (keys sizes))
      :formed formed
      :broken broken
+     :reacted (:reacted world 0)
      :energy (/ (reduce + (:energy world)) n)
      :acts (select-keys (:acts world) ["swim" "turn" "eat" "glow" "stir"])}))

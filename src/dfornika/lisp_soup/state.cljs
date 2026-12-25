@@ -17,6 +17,9 @@
                       :picked   nil
                       ;; the view keeps the picked cluster centred
                       :follow?  false
+                      ;; the crackle of reactions, off until asked for
+                      :sound?   false
+                      :volume   0.5
                       :seed     nil}))
 
 ;; for the panel: counts, the rules as they stand, and the picked cluster
@@ -67,6 +70,11 @@
   "A fresh random attraction table."
   []
   (set-chem-rule! [:table] (chem/random-table (rng/stream (js/Math.floor (* (js/Math.random) 1e9))))))
+
+(defn new-reactions!
+  "A fresh random reaction table."
+  []
+  (set-chem-rule! [:reactions] (chem/random-reactions (rng/stream (js/Math.floor (* (js/Math.random) 1e9))))))
 
 (defn pick-particle!
   "Pick the cluster of particle `i` (nil to clear), and follow it."

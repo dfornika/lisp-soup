@@ -86,13 +86,15 @@
                    bonds  (pixi/Graphics.)
                    dots   (pixi/Container.)
                    ring   (pixi/Graphics.)
+                   sparks (pixi/Container.)
                    mask   (pixi/Graphics.)
                    tex    (glow-texture)]
                (set! (.-blendMode motes) "add")
                (set! (.-blendMode dots) "add")
                (set! (.-blendMode light) "add")
                (set! (.-blendMode bonds) "add")
-               (doseq [c [bg light motes bonds dots ring]] (.addChild world-layer c))
+               (set! (.-blendMode sparks) "add")
+               (doseq [c [bg light motes bonds dots sparks ring]] (.addChild world-layer c))
                (.addChild stage world-layer)
                ;; nothing drawn outside the world's edges
                (.addChild stage mask)
@@ -101,7 +103,7 @@
                               :texture   tex
                               :layers    {:world world-layer :bg bg :mask mask :light light
                                           :motes motes :ring ring
-                                          :bonds bonds :dots dots}
+                                          :bonds bonds :dots dots :sparks sparks}
                               :motes     nil
                               :size      nil})
                (.add (.-ticker app) (fn [ticker] (on-tick ticker)))
@@ -232,6 +234,89 @@
       (.set (.-position ^js (aget kids i)) (near cx (.-x m) (:w w)) (near cy (.-y m) (:h w))))))
 
 ;; ---------------------------------------------------------------------
+;; Sparks
+;;
+;; Each reaction flashes and throws out a few bright sparks that fly off,
+;; slow down and fade. They live in world units, like the particles, and
+;; are only drawing: the soup doesn't know about them.
+
+(def ^:private max-sparks 700)
+(def ^:private spark-tints [0xffffff 0xfff3c4 0xffd27a 0xffb36b 0xcfe6ff])
+
+(defn- spark-sprite! [^js layer texture]
+  (let [kids (.-children layer)
+        free (some (fn [^js s] (when-not (.-visible s) s)) (array-seq kids))]
+    (or free
+        (when (< (.-length kids) max-sparks)
+          (let [^js s (pixi/Sprite. texture)]
+            (.set (.-anchor s) 0.5)
+            (.addChild layer s)
+            s)))))
+
+(defn- spawn-sparks!
+  "A flash and a spray of sparks at (x, y), more and faster for a bigger
+  `burst`."
+  [x y burst]
+  (let [{:keys [layers texture]} @!pixi
+        ^js layer (:sparks layers)
+        b (max 0.3 (min 3.0 burst))]
+    ;; the flash: one big soft glow that's gone in a blink
+    (when-let [^js s (spark-sprite! layer texture)]
+      (set! (.-visible s) true)
+      (set! (.-tint s) 0xfff6dc)
+      (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0 :max (+ 7 (* 3 b))
+                             :size (* 0.55 (+ 0.6 b)) :flash true}))
+    (dotimes [_ (+ 3 (js/Math.round (* 4 b (js/Math.random))) (js/Math.round (* 2 b)))]
+      (when-let [^js s (spark-sprite! layer texture)]
+        (let [a  (* 2 js/Math.PI (js/Math.random))
+              sp (* (+ 0.8 (* 2.2 (js/Math.random))) (+ 0.7 (* 0.4 b)))]
+          (set! (.-visible s) true)
+          (set! (.-tint s) (nth spark-tints (js/Math.floor (* (count spark-tints) (js/Math.random)))))
+          (set! (.-spark s) #js {:x x :y y
+                                 :vx (* sp (js/Math.cos a)) :vy (* sp (js/Math.sin a))
+                                 :life 0 :max (+ 14 (* 26 (js/Math.random)))
+                                 :size (+ 0.05 (* 0.05 (js/Math.random))) :flash false}))))))
+
+(defn- move-sparks!
+  "Age the sparks by `frames` and place them around the view centre."
+  [cw frames {:keys [cx cy]}]
+  (let [^js layer (get-in @!pixi [:layers :sparks])]
+    (doseq [^js s (array-seq (.-children layer))]
+      (when (.-visible s)
+        (let [^js p (.-spark s)
+              life (+ (.-life p) frames)]
+          (if (>= life (.-max p))
+            (set! (.-visible s) false)
+            (let [k (- 1 (/ life (.-max p)))
+                  drag (js/Math.pow 0.9 frames)]
+              (set! (.-life p) life)
+              (set! (.-x p) (+ (.-x p) (* frames (.-vx p))))
+              (set! (.-y p) (+ (.-y p) (* frames (.-vy p))))
+              (set! (.-vx p) (* drag (.-vx p)))
+              (set! (.-vy p) (* drag (.-vy p)))
+              (.set (.-position s) (near cx (.-x p) (:w cw)) (near cy (.-y p) (:h cw)))
+              (if (.-flash p)
+                (let [sc (* (.-size p) (+ 0.4 (* 0.6 k)))]
+                  (.set (.-scale s) sc sc)
+                  (set! (.-alpha s) (* 0.9 k k)))
+                (let [sc (* (.-size p) (+ 0.5 (* 0.5 k)))]
+                  (.set (.-scale s) sc sc)
+                  ;; a little flicker, like a real spark
+                  (set! (.-alpha s) (* k (+ 0.7 (* 0.3 (js/Math.random))))))))))))))
+
+(defn- new-events
+  "The soup's reactions since the last frame drew, and remember where
+  we've got to."
+  [cw]
+  (let [seen (:seen @!pixi)
+        evs  (:events cw)
+        ;; a new soup starts its ticks again
+        seen (if (and seen (> seen (:tick cw))) -1 (or seen -1))
+        fresh (filterv (fn [[t]] (> t seen)) evs)]
+    (swap! !pixi assoc :seen (if (seq evs) (max seen (first (peek evs))) seen))
+    fresh))
+
+;; ---------------------------------------------------------------------
 ;; Chemistry
 
 (defn- draw-light!
@@ -307,9 +392,11 @@
               (.stroke #js {:width (/ 1.2 scale) :color 0xffffff :alpha 0.55})))))))
 
 (defn draw!
-  "Draw chemistry soup `cw`: the water's motes and the particles.
-  `picked` is the index of a particle whose cluster to ring."
-  [cw steps picked]
+  "Draw chemistry soup `cw`: the water's motes, the particles and the
+  sparks. `picked` is the index of a particle whose cluster to ring.
+  `frames` is how many display frames went by. Returns the reactions
+  that happened since the last call, as [tick x y burst]."
+  [cw steps picked frames]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
     (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
       (let [^js wl (:world layers)
@@ -326,12 +413,18 @@
             (swap! !pixi assoc :area area)))
         (draw-light! cw)
         (move-motes! cw steps v)
-        (draw-chem! cw v picked)))))
+        (draw-chem! cw v picked)
+        (let [fresh (new-events cw)]
+          ;; a cascade of hundreds would be a white-out: show the last few
+          (doseq [[_ x y b] (take-last 40 fresh)]
+            (spawn-sparks! x y b))
+          (move-sparks! cw frames v)
+          fresh)))))
 
 (defn forget!
   "Forget the drawings that belong to one soup (for a new one)."
   []
-  (swap! !pixi assoc :motes nil :area nil)
-  (doseq [k [:motes :dots]]
+  (swap! !pixi assoc :motes nil :area nil :seen nil)
+  (doseq [k [:motes :dots :sparks]]
     (when-let [^js layer (get-in @!pixi [:layers k])]
       (.removeChildren layer))))
