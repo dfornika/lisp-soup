@@ -11,8 +11,12 @@
   running along it. Reactions add a swelling blob of their own for a
   moment, so a membrane near one bulges and flares.
 
-  It needs WebGL. Before using the filter we compile its shader once
-  ourselves; if that fails, membranes stay off."
+  It needs WebGL 2. Before using the filter we compile its shader once
+  ourselves; if that fails, membranes stay off and `!status` says why.
+
+  The rim is drawn a set number of texels thick, worked out from how far
+  each texel is from the edge (the field over its slope), so it stays
+  visible however far out the view is zoomed and on a small screen."
   (:require ["pixi.js" :as pixi]
             [reagent.core :as r]
             [dfornika.lisp-soup.chem :as chem]
@@ -53,6 +57,7 @@ out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform vec4 uInputSize;
 uniform float uTime;
+uniform float uRim;
 
 float fieldAt(vec2 uv)
 {
@@ -63,16 +68,20 @@ void main(void)
 {
     vec4 c = texture(uTexture, vTextureCoord);
     float f = c.a;
-    vec2 px = uInputSize.zw * 2.0;
-    float gx = fieldAt(vTextureCoord + vec2(px.x, 0.0)) - fieldAt(vTextureCoord - vec2(px.x, 0.0));
-    float gy = fieldAt(vTextureCoord + vec2(0.0, px.y)) - fieldAt(vTextureCoord - vec2(0.0, px.y));
-    float t = 0.5;
-    float rim = smoothstep(t - 0.12, t, f) * (1.0 - smoothstep(t, t + 0.25, f));
-    float inside = smoothstep(t, t + 0.15, f);
-    if (rim + inside < 0.002) {
+    if (f < 0.04) {
         finalColor = vec4(0.0);
         return;
     }
+    vec2 px = uInputSize.zw * 2.0;
+    // the field's slope, per texel
+    float gx = (fieldAt(vTextureCoord + vec2(px.x, 0.0)) - fieldAt(vTextureCoord - vec2(px.x, 0.0))) * 0.25;
+    float gy = (fieldAt(vTextureCoord + vec2(0.0, px.y)) - fieldAt(vTextureCoord - vec2(0.0, px.y))) * 0.25;
+    float t = 0.5;
+    // how far this texel is from the edge, in texels (inside is positive),
+    // so the rim is as thick as uRim whatever the zoom or screen
+    float d = (f - t) / max(length(vec2(gx, gy)), 0.0005);
+    float rim = 1.0 - smoothstep(0.0, uRim, abs(d));
+    float inside = smoothstep(0.0, 1.0, d);
     // which way the edge faces, snapped part way to 30 degree facets
     float ang = atan(gy, gx + 0.00001);
     float facet = floor(ang / 0.5236 + 0.5) * 0.5236;
@@ -92,44 +101,56 @@ void main(void)
 }
 ")
 
-(defn- compiles?
-  "Whether the fragment shader compiles on this renderer's WebGL."
+(defn- problem
+  "Why the membrane filter can't run on this renderer, or nil if it can:
+  it needs WebGL 2 and its shader has to compile there."
   [^js renderer]
   (try
     (let [^js gl (.-gl renderer)]
-      (when (and gl (exists? js/WebGL2RenderingContext) (instance? js/WebGL2RenderingContext gl))
+      (cond
+        (nil? gl) "this browser isn't drawing with WebGL"
+        (not (and (exists? js/WebGL2RenderingContext) (instance? js/WebGL2RenderingContext gl)))
+        "it needs WebGL 2"
+        :else
         (let [sh (.createShader gl (.-FRAGMENT_SHADER gl))]
           (.shaderSource gl sh (str "#version 300 es\nprecision highp float;\n" fragment))
           (.compileShader gl sh)
-          (let [ok (.getShaderParameter gl sh (.-COMPILE_STATUS gl))]
-            (when-not ok
-              (js/console.warn "lisp-soup: membranes are off, the shader didn't compile:"
-                               (.getShaderInfoLog gl sh)))
+          (let [ok (.getShaderParameter gl sh (.-COMPILE_STATUS gl))
+                log (.getShaderInfoLog gl sh)]
             (.deleteShader gl sh)
-            (boolean ok)))))
+            (when-not ok
+              (js/console.warn "lisp-soup: the membrane shader didn't compile:" log)
+              (str "its shader didn't compile (" log ")"))))))
     (catch :default e
       (js/console.warn "lisp-soup: membranes are off:" e)
-      false)))
+      (str "setting it up failed (" (.-message e) ")"))))
 
-;; {:layer :filter :uniforms :texture}, once set up; a reagent atom so
-;; the toolbar shows the Cells button once it's known to work
+;; nil until Pixi starts; then {:ok? true} or {:ok? false :reason "..."}
+(defonce !status (r/atom nil))
+
 (defonce !m (r/atom nil))
 
 (defn setup!
   "Make the membrane layer and its filter, if this device can run it.
   Returns the layer (to add under the particles), or nil."
   [^js app texture]
-  (when (compiles? (.-renderer app))
+  (if-let [why (problem (.-renderer app))]
+    (do (reset! !status {:ok? false :reason why})
+        nil)
     (let [layer    (pixi/Container.)
-          uniforms (pixi/UniformGroup. #js {:uTime #js {:value 0 :type "f32"}})
+          uniforms (pixi/UniformGroup. #js {:uTime #js {:value 0 :type "f32"}
+                                            :uRim #js {:value 3 :type "f32"}})
           filt     (pixi/Filter. #js {:glProgram (.from pixi/GlProgram #js {:vertex vertex
                                                                              :fragment fragment
-                                                                             :name "lisp-soup-membrane"})
+                                                                             :name "lisp-soup-membrane"
+                                                                             :preferredFragmentPrecision "highp"})
                                       :resources #js {:membraneUniforms uniforms}})]
-      ;; on a small screen, work at half resolution
-      (set! (.-resolution filt) (if (< (.-innerWidth js/window) 760) 0.5 1))
+      ;; one texel per screen pixel (not per device pixel), which a phone
+      ;; manages and is plenty for a soft outline
+      (set! (.-resolution filt) 1)
       (set! (.-filters layer) #js [filt])
       (reset! !m {:layer layer :filter filt :uniforms uniforms :texture texture})
+      (reset! !status {:ok? true})
       layer)))
 
 (def ^:private flare-life 40)
@@ -138,11 +159,14 @@ void main(void)
   "Draw the membranes for soup `cw` around view centre (cx, cy), or hide
   them when `on?` is false. `near` maps a world coordinate to its copy
   nearest the view."
-  [cw {:keys [cx cy]} on? near]
-  (when-let [{:keys [^js layer ^js uniforms texture]} @!m]
+  [cw {:keys [cx cy scale]} on? near]
+  (when-let [{:keys [^js layer ^js uniforms ^js filter texture]} @!m]
     (set! (.-visible layer) (boolean on?))
     (when on?
-      (set! (.. uniforms -uniforms -uTime) (/ (js/performance.now) 1000))
+      (set! (.. uniforms -uniforms -uTime) (mod (/ (js/performance.now) 1000) 1000))
+      ;; the rim about 4 world units thick, but never thinner than a
+      ;; pixel and a half, or a zoomed-out phone loses it
+      (set! (.. uniforms -uniforms -uRim) (max 1.5 (* 4 scale (.-resolution filter))))
       (let [{:keys [n w h ^ints parent ^ints lin tick]} cw
             ^doubles xs (:x cw) ^doubles ys (:y cw)
             roots (chem/cluster-roots n parent)
@@ -182,6 +206,13 @@ void main(void)
           (when (< k (.-length kids))
             (set! (.-visible ^js (aget kids k)) false)
             (recur (inc k))))))))
+
+(defn show-raw!
+  "For checking a device: show the soft blobs the cells are made from
+  as they are, without the filter that turns them into outlines."
+  [raw?]
+  (when-let [{:keys [^js layer ^js filter]} @!m]
+    (set! (.-filters layer) (if raw? #js [] #js [filter]))))
 
 (defn forget! []
   (when-let [{:keys [^js layer]} @!m]

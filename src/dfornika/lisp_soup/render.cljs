@@ -488,7 +488,18 @@
 (defn membranes-available?
   "Whether this device can draw membranes (it needs WebGL 2)."
   []
-  (some? @membrane/!m))
+  (:ok? @membrane/!status))
+
+(defn show-cells-raw!
+  "Show the cells' soft blobs without the outline filter (for checking
+  a device)."
+  [raw?]
+  (membrane/show-raw! raw?))
+
+(defn membranes-problem
+  "Why this device can't draw membranes, if it can't."
+  []
+  (:reason @membrane/!status))
 
 (defn forget!
   "Forget the drawings that belong to one soup (for a new one)."
