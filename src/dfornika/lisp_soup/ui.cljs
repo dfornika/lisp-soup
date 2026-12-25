@@ -144,6 +144,9 @@
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
       "Tune"]
+     [:button {:on-click #(swap! state/app update :bonds {:lines :faint :faint :hidden :hidden :lines})
+               :title "How the bonds between particles are drawn"}
+      (case (:bonds @state/app) :faint "Bonds faint" :hidden "Bonds hidden" "Bonds")]
      [:button {:on-click (fn []
                            (let [on? (not (:sound? @state/app))]
                              (if on? (sound/enable! (:volume @state/app)) (sound/disable!))
