@@ -35,6 +35,17 @@
               :stir        0.02}    ; how hard stir swirls the water
    :share    {:range       80
               :cooldown    240}     ; ticks between plasmid passes
+   :bite     {:range       70       ; how close the nearest creature must be
+              :cooldown    20       ; ticks between bites
+              :cost        0.1      ; energy per bite tried
+              :amount      6.0      ; energy a bite takes from the bitten
+              :gain        0.9      ; share of that the biter keeps
+              :limb        0.35     ; chance a bite tears off a limb
+              :per-node    0.25}    ; energy per node of a limb eaten
+   :bud      {:cooldown    1200     ; ticks between buds
+              :min-energy  14.0     ; budding stalls below this
+              :per-node    0.6      ; energy to grow each node of the bud
+              :give        0.35}    ; share of the parent's energy the bud takes
    :sense    {:near        70}
    :light    {:patches     4
               :base        0.08}

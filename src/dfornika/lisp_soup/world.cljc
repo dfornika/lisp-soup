@@ -8,7 +8,8 @@
   Each tick, every creature senses its surroundings, runs its program
   with a small step budget, and the world applies what the program asked
   for: swimming, turning, eating light, stirring the water, copying
-  itself a little further, passing a plasmid on. Then the water moves,
+  itself a little further, passing a plasmid on, biting a neighbour,
+  budding off a limb as a new creature. Then the water moves,
   the hungry and the old die, and the reaper keeps the soup from
   overfilling."
   (:require [dfornika.lisp-soup.body :as body]
@@ -23,7 +24,8 @@
 
 ;; salts, so each use of randomness gets its own numbers
 (def ^:private salt {:place 1 :rnd 2 :copy 3 :share 4 :age 5 :light 6
-                     :fluid 7 :heading 8 :hue 9 :immigrant 10 :seed 11})
+                     :fluid 7 :heading 8 :hue 9 :immigrant 10 :seed 11
+                     :bite 12 :bud 13})
 
 ;; ---------------------------------------------------------------------
 ;; Space
@@ -103,6 +105,11 @@
      :plasmids   0
      :children   0
      :last-share -100000
+     :last-bite  -100000
+     :last-bud   -100000
+     :bites      0
+     :bitten     0
+     :buds       0
      :glow       0.0
      :fx         lang/empty-fx}))
 
@@ -161,7 +168,8 @@
                 :w (* nx cell) :h (* ny cell)
                 :fluid (fluid/make nx ny cell (fluid/background-modes r modes current))
                 :creatures [] :next-id 1
-                :births 0 :deaths 0 :immigrants 0 :shares 0}]
+                :births 0 :deaths 0 :immigrants 0 :shares 0
+                :bites 0 :buds 0}]
      (reduce (fn [w _] (add-creature w (seed-creature w r)))
              world (range population)))))
 
@@ -238,7 +246,20 @@
                     nearest
                     (< nearest-d (:range S))
                     (> (- (:tick world) (:last-share c)) (:cooldown S))
-                    (> energy (* 2 (:share E))))]
+                    (> energy (* 2 (:share E))))
+        B      (:bite rs)
+        bite?  (and (pos? (:bite fx))
+                    nearest
+                    (< nearest-d (:range B))
+                    ;; kin don't bite kin
+                    (not= (:lineage c) (:lineage (nth cs nearest)))
+                    (> (- (:tick world) (:last-bite c)) (:cooldown B))
+                    (> energy (:cost B)))
+        energy (if bite? (- energy (:cost B)) energy)
+        D      (:bud rs)
+        bud?   (and (:bud fx)
+                    (> (- (:tick world) (:last-bud c)) (:cooldown D))
+                    (> energy (:min-energy D)))]
     (assoc c
            :x (wrap (+ x vx (* carry fu)) (:w world))
            :y (wrap (+ y vy (* carry fv)) (:h world))
@@ -253,6 +274,9 @@
            :fx fx
            :last-share (if share? (:tick world) (:last-share c))
            :share-to (when share? (:id (nth cs nearest)))
+           :bite-to (when bite? (:id (nth cs nearest)))
+           :last-bite (if bite? (:tick world) (:last-bite c))
+           :bud? bud?
            :push (when (pos? thrust)
                    [x y (* -1 (:push-back M) ax) (* -1 (:push-back M) ay)])
            :swirl (when-not (zero? stir) [x y (* (:stir M) stir)]))))
@@ -281,6 +305,100 @@
                    :parent     (:id c)})]
       [(assoc c :energy half :copied 0.0 :children (inc (:children c)))
        (assoc child :parent-program (:program c))])))
+
+(defn- bud-limb
+  "What a bud grows into: the root's instruction with the one limb that
+  holds the `bud`, or the whole program when the bud sits right on the
+  root (then budding is a quick split in two)."
+  [program]
+  (let [holds-bud? (fn [f] (some #(= 'bud %) (tree-seq lang/form? seq f)))
+        limb (some #(when (and (lang/form? %) (holds-bud? %)) %) (rest program))]
+    (if (or (nil? limb) (= 'bud (first limb)))
+      program
+      (lang/make-list [(first program) limb] (meta program)))))
+
+(defn- bud-off
+  "If `c` asked to bud this tick, the parent and its bud; otherwise just
+  `c`. The parent keeps all of itself and pays to grow the bud, which
+  starts with a share of the parent's energy."
+  [world c]
+  (if-not (:bud? c)
+    [c]
+    (let [D     (get-in world [:rules :bud])
+          r     (rng/stream (:seed world) (:bud salt) (:tick world) (:id c))
+          prog  (mutate/copy-program (bud-limb (:program c)) r (get-in world [:rules :mutation]))
+          give  (* (:give D) (:energy c))
+          cost  (* (:per-node D) (lang/node-count prog))
+          side  (+ (:heading c) (if (< (r) 0.5) 1.6 -1.6) (* 0.6 (- (r) 0.5)))
+          dist  (* 0.5 (get-in c [:body :radius]))
+          child (new-creature
+                 {:program    prog
+                  :hue        (mod (+ (:hue c) (* 0.03 (- (r) 0.5))) 1.0)
+                  :name       (:name c)
+                  :x          (wrap (+ (:x c) (* dist (Math/cos side))) (:w world))
+                  :y          (wrap (+ (:y c) (* dist (Math/sin side))) (:h world))
+                  :heading    (wrap (+ (:heading c) (* 1.5 (- (r) 0.5))) tau)
+                  :energy     give
+                  :generation (inc (:generation c))
+                  :lineage    (:lineage c)
+                  :parent     (:id c)})]
+      [(assoc c
+              :energy (- (:energy c) give cost)
+              :last-bud (:tick world)
+              :buds (inc (:buds c))
+              :children (inc (:children c)))
+       (assoc child :parent-program (:program c) :budded? true)])))
+
+(defn- leaf-limbs
+  "Paths to the lists that end a limb: not the root, no lists inside."
+  [program]
+  (filter (fn [p] (and (seq p)
+                       (not-any? lang/form? (lang/get-at program p))))
+          (lang/list-paths program)))
+
+(defn- tear-off
+  "`program` without the list at `path`."
+  [program path]
+  (lang/update-at program (pop path)
+                  (fn [l]
+                    (let [v (vec l) i (peek path)]
+                      (lang/make-list (into (subvec v 0 i) (subvec v (inc i))) (meta l))))))
+
+(defn- apply-bites
+  "Each biter takes a bite of its nearest neighbour: some of its energy,
+  and now and then a limb, which feeds the biter too. Returns
+  [creatures bites]."
+  [world cs]
+  (let [bites (keep (fn [c] (when-let [to (:bite-to c)] [(:id c) to])) cs)]
+    (if (empty? bites)
+      [cs 0]
+      (let [B       (get-in world [:rules :bite])
+            cap     (get-in world [:rules :energy :cap])
+            by-id   (into {} (map (juxt :id identity)) cs)
+            changed (reduce
+                     (fn [acc [from to]]
+                       (let [biter  (get acc from (get by-id from))
+                             victim (get acc to (get by-id to))]
+                         (if (or (nil? victim) (<= (:energy victim) 0) (<= (:energy biter) 0))
+                           acc
+                           (let [r     (rng/stream (:seed world) (:bite salt) (:tick world) from)
+                                 take  (min (:amount B) (:energy victim))
+                                 limbs (when (rng/chance? r (:limb B))
+                                         (seq (leaf-limbs (:program victim))))
+                                 path  (when limbs (rng/pick r limbs))
+                                 eaten (if path (lang/node-count (lang/get-at (:program victim) path)) 0)
+                                 victim (cond-> (-> victim
+                                                    (update :energy - take)
+                                                    (update :bitten inc))
+                                          path (-> (assoc :program (tear-off (:program victim) path))
+                                                   with-body))]
+                             (assoc acc
+                                    to victim
+                                    from (-> biter
+                                             (update :energy #(min cap (+ % (* (:gain B) take) (* (:per-node B) eaten))))
+                                             (update :bites inc)))))))
+                     {} bites)]
+        [(mapv #(get changed (:id %) %) cs) (count bites)]))))
 
 (defn- dead? [c]
   (or (<= (:energy c) 0) (> (:age c) (:max-age c))))
@@ -324,19 +442,27 @@
         pushes  (keep :push lived)
         swirls  (keep :swirl lived)
         [shared nshares] (apply-shares world lived)
+        [bitten nbites] (apply-bites world shared)
         ;; births add to the end, so older creatures keep their order
         [born next-id] (number-newborn
-                        world (reduce (fn [acc c] (into acc (give-birth world c))) [] shared))
+                        world (reduce (fn [acc c]
+                                        (let [[p & kids] (give-birth world c)
+                                              [p & buds] (bud-off world p)]
+                                          (into acc (concat [p] kids buds))))
+                                      [] bitten))
+        nbuds   (count (filter :budded? born))
         nborn   (- (count born) (count shared))
         alive   (filterv (complement dead?) born)
         ndead   (- (count born) (count alive))
         kept    (reap alive (get-in rs [:world :max-pop]) (get-in rs [:energy :cap]))
         world   (-> world
-                    (assoc :creatures (mapv #(dissoc % :push :swirl :share-to) kept)
+                    (assoc :creatures (mapv #(dissoc % :push :swirl :share-to :bite-to :bud? :budded?) kept)
                            :next-id next-id)
                     (update :births + nborn)
                     (update :deaths + ndead (- (count alive) (count kept)))
                     (update :shares + nshares)
+                    (update :bites + nbites)
+                    (update :buds + nbuds)
                     (assoc :fluid (fluid/step (:fluid world) (:tick world) pushes swirls (:fluid rs))))
         ;; keep a few alive: a seed creature drifts in when the soup is nearly empty
         world   (if (< (count (:creatures world)) (get-in rs [:world :min-pop]))
@@ -375,6 +501,8 @@
      :deaths     (:deaths world)
      :shares     (:shares world)
      :immigrants (:immigrants world)
+     :bites      (:bites world)
+     :buds       (:buds world)
      :generation (reduce max 0 (map :generation cs))
      :lineages   (count (distinct (map :lineage cs)))
      :mean-nodes (if (seq cs) (/ (reduce + (map :nodes cs)) (double (count cs))) 0.0)

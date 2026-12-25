@@ -59,7 +59,8 @@
 ;; Metadata drift
 
 (defn- jitter-meta [m r {:keys [jitter jitter-by meta-add meta-drop]}]
-  (let [m (reduce-kv (fn [acc k v]
+  (let [m (lang/clean-meta m)
+        m (reduce-kv (fn [acc k v]
                        (if (rng/chance? r jitter)
                          (let [[lo hi] (lang/meta-keys k)
                                d (* (- (* 2 (r)) 1) jitter-by (- hi lo))]

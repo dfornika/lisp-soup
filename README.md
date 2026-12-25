@@ -41,7 +41,7 @@ partly run):
 
 | kind | instructions |
 | --- | --- |
-| act | `(swim n)` `(turn n)` `(eat)` `(copy)` `(glow n)` `(stir n)` `(share)` |
+| act | `(swim n)` `(turn n)` `(eat)` `(copy)` `(glow n)` `(stir n)` `(share)` `(bite)` `(bud)` |
 | sense | `light` `energy` `near` `flow` `age` `rnd` |
 | control | `do` `if` `when` `rep` |
 | math | `+` `-` `*` `max` `min` `<` `>` |
@@ -53,6 +53,15 @@ energy. Copies are sloppy: numbers get nudged, instructions swapped,
 forms dropped, doubled or invented, and metadata drifts. Creatures die
 when they run out of energy or grow old, and a reaper keeps the soup from
 overfilling.
+
+**Biting and budding.** `(bite)` bites the nearest creature if it's
+close and from another line (kin don't bite kin): the biter takes some
+of its energy, and now and then tears off a limb, which feeds it too
+and leaves the bitten creature shorter. `(bud)` is a second way to
+reproduce: the limb holding the `bud` pinches off at once as a new
+creature (the root's instruction plus that limb, copied sloppily), and
+the parent keeps all of itself. If the `bud` sits right on the root,
+the creature splits whole.
 
 **Plasmids.** `(share)` passes one of a creature's metadata maps to its
 nearest neighbour, the way bacteria swap plasmids, so looks can spread
@@ -74,11 +83,12 @@ simulation is deterministic, so the same seed replays the same soup.
 
 ## Hand-written seeds
 
-The soup starts from five creatures in
+The soup starts from seven creatures in
 [`seeds.cljc`](src/dfornika/lisp_soup/seeds.cljc): a light-eating
 *drifter*, a wandering *swimmer*, a *seeker* that swims through the dark
-and stops in the light, a *whirl* that spins the water, and a *sharer*
-that hands out plasmids. When the soup runs nearly empty, a fresh seed
+and stops in the light, a *whirl* that spins the water, a *sharer*
+that hands out plasmids, a *biter* that bites whoever comes close and
+grazes the rest of the time, and a *budder* that grows from cuttings. When the soup runs nearly empty, a fresh seed
 creature drifts in.
 
 ## Code layout

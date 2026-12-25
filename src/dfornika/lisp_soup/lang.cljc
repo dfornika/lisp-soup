@@ -41,7 +41,9 @@
    'copy  {:kind :act :args [0 0] :doc "copy a bit more of itself; a child is born when the copy is whole"}
    'glow  {:kind :act :args [1 1] :doc "(glow n): shine, 0 to 9"}
    'stir  {:kind :act :args [1 1] :doc "(stir n): spin the water around it, -9 to 9"}
-   'share {:kind :act :args [0 0] :doc "pass one of its plasmids (a part's metadata) to a neighbour"}})
+   'share {:kind :act :args [0 0] :doc "pass one of its plasmids (a part's metadata) to a neighbour"}
+   'bite  {:kind :act :args [0 0] :doc "bite the nearest creature if it's close: take some of its energy, and maybe a limb"}
+   'bud   {:kind :act :args [0 0] :doc "pinch off the limb holding this bud as a new creature"}})
 
 (def op-names (vec (sort-by str (keys ops))))
 
@@ -87,7 +89,8 @@
 ;; ---------------------------------------------------------------------
 ;; The interpreter
 
-(def empty-fx {:thrust 0.0 :turn 0.0 :eat 0 :copy 0 :glow 0.0 :stir 0.0 :share false})
+(def empty-fx {:thrust 0.0 :turn 0.0 :eat 0 :copy 0 :glow 0.0 :stir 0.0 :share false
+               :bite 0 :bud false})
 
 (defn- truthy? [v] (> v 0))
 
@@ -148,6 +151,8 @@
                   "stir" (let [n (clamp (arg args 0) -9 9)]
                            (vswap! fx update :stir + n) n)
                   "share" (do (vswap! fx assoc :share true) (sensor 'near))
+                  "bite"  (do (vswap! fx update :bite inc) (sensor 'near))
+                  "bud"   (do (vswap! fx assoc :bud true) (sensor 'energy))
                   ;; an unknown instruction still runs what's inside it
                   (ev-all args))))]
       (ev program)

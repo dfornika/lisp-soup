@@ -47,7 +47,24 @@
      (do (eat)
          (when (> near 1) ^{:hue 0.5 :width 12 :curve -0.8} (share))
          (swim 1)
-         (when (> energy 14) (copy)))}]")
+         (when (> energy 14) (copy)))}
+
+    {:name \"biter\" :hue 0.02
+     :about \"A hunter: bites whoever comes close, grazes when no one does.\"
+     :program
+     ^{:len 20 :width 8 :stiff 0.6}
+     (do (swim 3)
+         (when (> near 0) ^{:len 16 :curve 0.5 :width 9} (bite))
+         (eat)
+         (turn (- rnd 4))
+         (when (> energy 16) (copy)))}
+
+    {:name \"budder\" :hue 0.42
+     :about \"Grows from cuttings: the limb holding its bud pinches off as a new creature.\"
+     :program
+     ^{:len 16 :width 8}
+     (do (glow 2)
+         ^{:len 22 :curve -0.4} (do (eat) (eat) (when (> energy 10) (bud))))}]")
 
 (defn- clean
   "Keep only the metadata that means something to the body."
