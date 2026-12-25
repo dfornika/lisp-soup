@@ -87,6 +87,14 @@ finger (or the mouse), and tap to send out a ring that shoves the
 particles it passes. **Stir strength** in Tune sets how hard. Pinch and the wheel still zoom. Tap **Stir** again
 to go back to picking and panning.
 
+**Cells** (on to start with) draws every cluster of three or more as a
+soft cell with an opal-like rim: its particles are drawn as big blobs in
+a layer of their own, and a WebGL filter turns where they add up into
+the cell and its edge, with the rim's colour turning with the way it
+faces and slowly with time, in faint 30-degree facets, and a few glints
+running along it. A reaction swells nearby cells for a moment. If the
+filter can't be built on a device, the button doesn't show.
+
 **Glow** (on to start with) gives every particle a big faint halo in its
 kind's colour; halos add up where particles crowd, so a clump shines.
 **Bonds** cycles how bonds are drawn: lines, faint, or hidden (they still
@@ -118,6 +126,7 @@ are `.cljs`.
 | `seeds.cljc` | the hand-written programs the soup starts from, as EDN |
 | `rng.cljc` | counter-based random numbers, same on JVM and JS |
 | `render.cljs` | PixiJS drawing, sparks included |
+| `membrane.cljs` | the cells' outlines, a WebGL filter |
 | `sound.cljs` | the crackle, with Web Audio |
 | `ui.cljs`, `state.cljs`, `app.cljs` | the page, controls, the Tune panel and the code panel |
 

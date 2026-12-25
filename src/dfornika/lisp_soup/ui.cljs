@@ -177,6 +177,11 @@
                :class (when (= :stir (:mode @state/app)) "on")
                :title "Stir: drag to push the water, tap to send out a ripple"}
       "Stir"]
+     (when (render/membranes-available?)
+       [:button {:on-click #(swap! state/app update :membranes? not)
+                 :class (when (:membranes? @state/app) "on")
+                 :title "Draw each cluster as a cell with an opal-like rim"}
+        "Cells"])
      [:button {:on-click #(swap! state/app update :glow? not)
                :class (when (:glow? @state/app) "on")
                :title "A soft glow round every particle"}
@@ -340,6 +345,8 @@
     go. Each seed cluster starts a lineage, and a copy carries it on a
     generation further; tap a cluster to see its lineage and, for a
     recent copy, its parent's code."]
+   [:p "Cells draws each cluster of three or more as one soft cell with
+    an opal rim; a reaction makes nearby cells swell for a moment."]
    [:p "Tap a cluster to read its code."]])
 
 (defn- chem-picked-view []

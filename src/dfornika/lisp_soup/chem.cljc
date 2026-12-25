@@ -856,7 +856,7 @@
   [world x y s]
   (update world :inputs (fnil conj []) [:poke x y s]))
 
-(defn- cluster-roots
+(defn cluster-roots
   "For each particle, the root of its cluster."
   [n ^ints parent]
   (let [root (int-array n -1)]

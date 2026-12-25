@@ -27,6 +27,8 @@
                       :bonds    :lines
                       ;; a soft halo round every particle
                       :glow?    true
+                      ;; each cluster drawn as a cell with an opal rim
+                      :membranes? true
                       :sound?   false
                       :volume   0.5
                       :seed     nil}))
