@@ -198,7 +198,9 @@
          children (reduce (fn [ch i] (let [p (aget parent i)]
                                        (if (neg? p) ch (update ch p conj i))))
                           (vec (repeat n [])) (range n))
-         table (random-table (rng/stream seed 102))]
+         table (random-table (rng/stream seed 102))
+         base  (fluid/background-modes (rng/stream seed 103) modes strength)
+         fluid (fluid/make nx ny cell base)]
      {:seed seed :tick 0 :rules (assoc rs :table table)
       :w W :h H :n n
       :x xs :y ys
@@ -207,7 +209,8 @@
       :kind (int-array (map #(kind-of (:form %)) all))
       :parent parent
       :children children
-      :fluid (fluid/make nx ny cell (fluid/background-modes (rng/stream seed 103) modes strength))
+      :fluid (assoc-in fluid [:modes] (mapv #(update % :amp * (get-in rs [:water :current])) base))
+      :base-modes base
       :formed 0 :broken 0})))
 
 ;; ---------------------------------------------------------------------
