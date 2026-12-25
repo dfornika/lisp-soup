@@ -172,6 +172,10 @@
                :class (when (= :stir (:mode @state/app)) "on")
                :title "Stir: drag to push the water, tap to send out a ripple"}
       "Stir"]
+     [:button {:on-click #(swap! state/app update :glow? not)
+               :class (when (:glow? @state/app) "on")
+               :title "A soft glow round every particle"}
+      "Glow"]
      [:button {:on-click #(swap! state/app update :bonds {:lines :faint :faint :hidden :hidden :lines})
                :title "How the bonds between particles are drawn"}
       (case (:bonds @state/app) :faint "Bonds faint" :hidden "Bonds hidden" "Bonds")]

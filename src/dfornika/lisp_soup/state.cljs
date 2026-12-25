@@ -23,6 +23,8 @@
                       :mode     :select
                       ;; how bonds are drawn: :lines, :faint or :hidden
                       :bonds    :lines
+                      ;; a soft halo round every particle
+                      :glow?    true
                       :sound?   false
                       :volume   0.5
                       :seed     nil}))
