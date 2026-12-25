@@ -14,7 +14,16 @@
   up to four, `if` and `when` three, `rep` and maths two, actions one). A bond is a spring;
   pulled too far, it snaps. Bonds nest: a particle's bonded children are
   the lists inside its list, so every cluster reads as a program tree.
-  Nothing runs the code yet. That's the next layer.
+
+  Every cluster runs its program, a few steps a tick, and each action
+  happens at the particle that holds it: `swim` pushes that particle
+  toward the cluster's head and sets it waving side to side, `turn` leans
+  it sideways, `eat` turns the light where it sits into energy, `glow`
+  makes it shine, `stir` swirls the water there. Swimming costs energy,
+  and energy seeps along bonds, so a cluster swims on what its eaters
+  catch. The water drags harder across a bond than along it, so a waving
+  chain glides along its length like an eel. (`copy`, `bud`, `share` and
+  `bite` do nothing yet.)
 
   Particles ride the water, so the current and its swirls carry them
   and tear clusters apart, and they push back on it a little.
@@ -104,6 +113,20 @@
             :spring     0.06     ; how hard it pulls back to that
             :snap       2.2      ; slider: stretched past this many lengths, it snaps
             :decay      0.0006}  ; chance a bond lets go by itself each tick
+   :code   {:budget     12       ; steps a cluster runs each tick
+            :thrust     0.012    ; push per unit of swim
+            :wave       0.03     ; side-to-side wave per unit of swim
+            :wave-speed 0.25     ; how fast the wave runs (radians a tick)
+            :lean       0.006    ; sideways push per unit of turn
+            :swim-cost  0.0015   ; energy per unit of swim
+            :eat        0.03     ; energy per eat in full light
+            :cap        10.0     ; most energy a particle holds
+            :start      3.0      ; energy each particle starts with
+            :seep       0.05     ; share of the difference that flows along a bond each tick
+            :stir       0.01     ; how hard stir swirls the water
+            :across     0.12}    ; extra drag across a bond, on top of friction
+   :light  {:patches    4        ; soft bright patches that drift about
+            :base       0.05}    ; light everywhere else
    :water  {:current    1.0      ; slider: scales the background current
             :carry      1.0      ; how much particles ride the water
             :push-back  0.0      ; how much they push it (off for now: costly)
@@ -205,6 +228,9 @@
       :w W :h H :n n
       :x xs :y ys
       :vx (double-array n) :vy (double-array n)
+      :energy (double-array n (double (get-in rs [:code :start])))
+      :glow (double-array n)
+      :heading (double-array (map (fn [_] (* tau (r))) all))
       :forms (mapv :form all)
       :kind (int-array (map #(kind-of (:form %)) all))
       :parent parent
@@ -238,6 +264,144 @@
   (let [form (nth forms root)]
     (lang/make-list (concat form (map #(program world %) (nth children root)))
                     (meta form))))
+
+;; ---------------------------------------------------------------------
+;; Light: a few soft bright patches drifting slowly through the soup
+
+(defn light-patches
+  "Where the light patches are at the soup's current tick: [{:x :y :r :s}]."
+  [{:keys [w h seed tick] :as world}]
+  (let [n (get-in world [:rules :light :patches])]
+    (vec (for [i (range n)]
+           (let [r  (rng/stream seed 105 i)
+                 fx (* 0.00011 (+ 0.4 (r)))
+                 fy (* 0.00011 (+ 0.4 (r)))
+                 px (* tau (r))
+                 py (* tau (r))]
+             {:x (wrap (+ (* w (r)) (* 0.5 w (Math/sin (+ px (* fx tick))))) w)
+              :y (wrap (+ (* h (r)) (* 0.5 h (Math/sin (+ py (* fy tick))))) h)
+              :r (* (+ 0.12 (* 0.1 (r))) (min w h))
+              :s (+ 0.55 (* 0.45 (r)))})))))
+
+(defn light-at
+  "Light at (x, y), 0 to 1."
+  [{:keys [w h] :as world} patches x y]
+  (min 1.0
+       (reduce (fn [acc {pr :r s :s px :x py :y}]
+                 (let [dx (let [d (- x px)] (- d (* w (Math/round (double (/ d w))))))
+                       dy (let [d (- y py)] (- d (* h (Math/round (double (/ d h))))))
+                       d2 (+ (* dx dx) (* dy dy))]
+                   (+ acc (* s (Math/exp (- (/ d2 (* 2 pr pr))))))))
+               (double (get-in world [:rules :light :base]))
+               patches)))
+
+;; ---------------------------------------------------------------------
+;; Running the code
+
+(defn- facing
+  "The way particle `i` points, as [ux uy]: toward its parent (so a
+  chain points at its head), or for a head, away from its first child,
+  or for a loose particle, its own heading."
+  [^doubles xs ^doubles ys ^ints parent children ^doubles heading w h i]
+  (let [p (aget parent i)
+        o (if (>= p 0) p (first (nth children i)))]
+    (if (nil? o)
+      [(Math/cos (aget heading i)) (Math/sin (aget heading i))]
+      (let [dx (- (aget xs o) (aget xs i))
+            dx (- dx (* w (Math/round (double (/ dx w)))))
+            dy (- (aget ys o) (aget ys i))
+            dy (- dy (* h (Math/round (double (/ dy h)))))
+            d  (max 1e-6 (Math/sqrt (+ (* dx dx) (* dy dy))))
+            s  (if (>= p 0) 1.0 -1.0)]
+        [(* s (/ dx d)) (* s (/ dy d))]))))
+
+(defn- run-cluster!
+  "Run the program of the cluster under `root` with a step budget, the
+  way `lang/run` does, but with each action applied at the particle
+  whose form it is. `ctx` holds the arrays to change."
+  [{:keys [forms children ^ints parent ^doubles xs ^doubles ys ^doubles vx ^doubles vy
+           ^doubles energy ^doubles glow ^doubles heading swirls light senses acts
+           w h tick C]} root]
+  (let [steps (volatile! (:budget C))
+        num   (fn [v] (if (number? v) v 0))
+        clamp (fn [x lo hi] (max lo (min hi x)))]
+    (letfn [(args [i] (concat (rest (nth forms i)) (map (fn [c] [::p c]) (nth children i))))
+            (ev [i x]
+              (cond
+                (number? x) x
+                (symbol? x) (sense i (name x))
+                (vector? x) (call (second x))
+                :else 0))
+            (sense [i nm]
+              (case nm
+                "light"  (* 9 (light i))
+                "energy" (aget energy i)
+                "near"   (senses :near i)
+                "flow"   (senses :flow i)
+                "age"    (mod (/ tick 60.0) 10)
+                "rnd"    (senses :rnd i)
+                0))
+            (ev-all [i xs] (reduce (fn [_ x] (ev i x)) 0 xs))
+            (arg [i as k] (num (ev i (nth as k 0))))
+            (push! [i fx fy]
+              (aset vx i (+ (aget vx i) fx))
+              (aset vy i (+ (aget vy i) fy)))
+            (call [i]
+              (if (<= @steps 0)
+                0
+                (do
+                  (vswap! steps dec)
+                  (let [form (nth forms i)
+                        head (first form)
+                        as   (vec (args i))
+                        _    (when (symbol? head) (vswap! acts update (name head) (fnil inc 0)))]
+                    (if-not (symbol? head)
+                      (ev-all i as)
+                      (case (name head)
+                        "do"   (ev-all i as)
+                        "if"   (if (> (arg i as 0) 0) (ev i (nth as 1 0)) (ev i (nth as 2 0)))
+                        "when" (if (> (arg i as 0) 0) (ev-all i (rest as)) 0)
+                        "rep"  (let [k (clamp (Math/round (double (arg i as 0))) 0 4)]
+                                 (reduce (fn [_ _] (ev-all i (rest as))) 0 (range k)))
+                        "+"    (clamp (+ (arg i as 0) (arg i as 1)) -99 99)
+                        "-"    (clamp (- (arg i as 0) (arg i as 1)) -99 99)
+                        "*"    (clamp (* (arg i as 0) (arg i as 1)) -99 99)
+                        "max"  (max (arg i as 0) (arg i as 1))
+                        "min"  (min (arg i as 0) (arg i as 1))
+                        "<"    (if (< (arg i as 0) (arg i as 1)) 1 0)
+                        ">"    (if (> (arg i as 0) (arg i as 1)) 1 0)
+                        ("light" "energy" "near" "flow" "age" "rnd") (sense i (name head))
+                        "swim" (let [k (clamp (arg i as 0) 0 9)
+                                     e (aget energy i)
+                                     ;; a tired particle swims weakly
+                                     k (* k (min 1.0 (/ e 1.0)))
+                                     [ux uy] (facing xs ys parent children heading w h i)
+                                     ;; and waves side to side as it goes
+                                     wv (* (:wave C) k (Math/sin (+ (* (:wave-speed C) tick) (* 1.7 i))))
+                                     t  (* (:thrust C) k)]
+                                 (push! i (- (* t ux) (* wv uy)) (+ (* t uy) (* wv ux)))
+                                 (aset energy i (double (max 0.0 (- e (* (:swim-cost C) k)))))
+                                 k)
+                        "turn" (let [k (clamp (arg i as 0) -9 9)
+                                     [ux uy] (facing xs ys parent children heading w h i)
+                                     l (* (:lean C) k)]
+                                 (aset heading i (+ (aget heading i) (* 0.02 k)))
+                                 (push! i (* -1 l uy) (* l ux))
+                                 k)
+                        "eat"  (let [l (light i)]
+                                 (aset energy i (double (min (:cap C) (+ (aget energy i) (* (:eat C) l)))))
+                                 (* 9 l))
+                        "glow" (let [k (clamp (arg i as 0) 0 9)]
+                                 (aset glow i (max (aget glow i) (/ k 9.0)))
+                                 k)
+                        "stir" (let [k (clamp (arg i as 0) -9 9)]
+                                 (vswap! swirls conj [(aget xs i) (aget ys i) (* (:stir C) k)])
+                                 k)
+                        ;; copy, bud, share and bite wait for the next layer
+                        ("copy" "bud" "share" "bite") 0
+                        ;; an unknown instruction still runs what's inside it
+                        (ev-all i as)))))))]
+      (call root))))
 
 ;; ---------------------------------------------------------------------
 ;; One tick
@@ -362,13 +526,59 @@
                   (aset vy j (- (aget vy j) (* k dy)))
                   (aset vx i (+ (aget vx i) (* k dx)))
                   (aset vy i (+ (aget vy i) (* k dy)))))))))
-      ;; 3. move: friction, a speed limit, and the water carries them
+      ;; 3. every cluster runs its code
+      (let [C       (:code rules)
+            ^doubles energy (aclone ^doubles (:energy world))
+            ^doubles glow   (let [g (aclone ^doubles (:glow world))]
+                              (dotimes [i n] (aset g i (* 0.9 (aget g i))))
+                              g)
+            ^doubles heading (aclone ^doubles (:heading world))
+            patches (light-patches world)
+            lights  (volatile! {})
+            light   (fn [i] (or (get @lights i)
+                                (let [l (light-at world patches (aget x0 i) (aget y0 i))]
+                                  (vswap! lights assoc i l)
+                                  l)))
+            senses  (fn [what i]
+                      (case what
+                        :near (loop [j (aget heads (aget cells i)) k 0]
+                                (if (>= j 0) (recur (aget nxt j) (inc k)) (dec k)))
+                        :flow (let [[u v] (fluid/sample fluid (aget x0 i) (aget y0 i))]
+                                (min 9.0 (* 6 (Math/sqrt (+ (* u u) (* v v))))))
+                        :rnd  (* 9 (r))))
+            swirls  (volatile! [])
+            acts    (volatile! {})
+            ctx     {:acts acts :forms (:forms world) :children @children :parent parent
+                     :xs x0 :ys y0 :vx vx :vy vy :energy energy :glow glow :heading heading
+                     :swirls swirls :light light :senses senses :w w :h h :tick tick :C C}]
+        (dotimes [i n]
+          (when (neg? (aget parent i))
+            (run-cluster! ctx i)))
+        ;; energy seeps along bonds
+        (let [seep (double (:seep C))]
+          (dotimes [j n]
+            (let [i (aget parent j)]
+              (when (>= i 0)
+                (let [d (* seep (- (aget energy i) (aget energy j)))]
+                  (aset energy i (- (aget energy i) d))
+                  (aset energy j (+ (aget energy j) d)))))))
+      ;; 4. move: friction, more drag across a bond than along it, a speed
+      ;; limit, and the water carries them
       (let [^doubles xs (double-array n)
             ^doubles ys (double-array n)
+            across (double (:across C))
+            kids @children
             pushes (volatile! [])]
         (dotimes [i n]
           (let [ux (+ (* friction (aget vx i)) (* heat (- (r) 0.5)))
                 uy (+ (* friction (aget vy i)) (* heat (- (r) 0.5)))
+                ;; bonded: lose more of the sideways part of the velocity
+                [ux uy] (if (or (>= (aget parent i) 0) (seq (nth kids i)))
+                          (let [[ax ay] (facing x0 y0 parent kids heading w h i)
+                                along (+ (* ux ax) (* uy ay))
+                                sx (- ux (* along ax)) sy (- uy (* along ay))]
+                            [(- ux (* across sx)) (- uy (* across sy))])
+                          [ux uy])
                 sp (Math/sqrt (+ (* ux ux) (* uy uy)))
                 s  (if (> sp max-speed) (/ max-speed sp) 1.0)
                 ux (* s ux) uy (* s uy)
@@ -382,12 +592,15 @@
         (assoc world
                :tick (inc tick)
                :x xs :y ys :vx vx :vy vy
+               :energy energy :glow glow :heading heading
+               :acts @acts
                :parent parent
                :children @children
                :matrix m
                :formed (+ (:formed world) @formed)
                :broken (+ (:broken world) @broken)
-               :fluid (fluid/step fluid tick @pushes [] (:water rules)))))))
+               :fluid (fluid/step fluid tick @pushes @swirls (:water rules))))))))
+
 
 (defn run [world k] (reduce (fn [w _] (step w)) world (range k)))
 
@@ -434,4 +647,6 @@
      :loose (get sizes 1 0)
      :biggest (reduce max 0 (keys sizes))
      :formed formed
-     :broken broken}))
+     :broken broken
+     :energy (/ (reduce + (:energy world)) n)
+     :acts (select-keys (:acts world) ["swim" "turn" "eat" "glow" "stir"])}))

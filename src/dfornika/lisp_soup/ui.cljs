@@ -226,9 +226,17 @@
     and push each other by a table, the way colours do in async-life."]
    [:p "Particles drawn to each other bond when they touch, if the one
     taking the other has room (a do holds four, if and when three, rep
-    and maths two, actions one). Bonds stretch, and snap when pulled too far or now and
-    then by themselves. A bonded cluster reads as a program. Nothing runs
-    yet."]
+    and maths two, actions one). Bonds stretch, and snap when pulled too
+    far or now and then by themselves. A bonded cluster reads as a
+    program."]
+   [:p "Every cluster runs its program, and each action happens at the
+    particle that holds it: " [:code "swim"] " pushes it toward the
+    cluster's head and sets it waving, " [:code "turn"] " leans it, "
+    [:code "eat"] " turns the light where it sits (the warm patches) into
+    energy, " [:code "glow"] " makes it shine and " [:code "stir"]
+    " swirls the water. Swimming costs energy, which seeps along bonds.
+    The water drags harder across a bond than along it, so a waving chain
+    glides like an eel."]
    [:p "Tap a cluster to read its code."]])
 
 (defn- chem-picked-view []
