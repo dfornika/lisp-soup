@@ -53,7 +53,18 @@ back. Copies aren't perfect: now and then a wrong kind slips in, a part
 (and what hangs off it) is left out, an extra part goes in, and numbers
 and `:stiff` drift. Each seed cluster starts a lineage (so does a chance
 cluster the first time it copies), and every copy carries its lineage on
-a generation further. Tap a cluster to see its lineage, its generation
+a generation further.
+
+**Copying looks like cell division.** While a copy grows, a soft tie
+holds it beside its parent, and with Cells on the two are drawn as one
+cell with a waist that narrows as the copy fills in (with Cells off, a
+faint link joins them). When the copy is done the waist pinches shut
+from the middle, there's a small flash in the lineage's colour, and the
+two cells are pushed gently apart. Every birth is kept in a family tree,
+under its parent's; extinct branches are forgotten after a while, and
+long-dead ancestors with a single line below them are folded away.
+
+Tap a cluster to see its lineage, its generation
 and, for a recent copy, its parent's code; the stats line counts copies,
 living lineages and the furthest generation.
 

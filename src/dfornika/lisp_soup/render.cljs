@@ -334,6 +334,95 @@
     fresh))
 
 ;; ---------------------------------------------------------------------
+;; Dividing cells
+
+(def ^:private pinch-life
+  "Ticks a cell takes to pinch in two once its copy is done."
+  36)
+
+(defn- dividing
+  "The cells dividing now, in view coordinates: [{:p [x y] :q [x y]
+  :k progress :pinch 0-1 :lin lineage :roots [parent copy]}]. :p and :q
+  are the middles of the parent and the copy; a copy that's done pinches
+  off over `pinch-life` ticks."
+  [cw roots {:keys [cx cy]}]
+  (let [{:keys [n w h tick]} cw
+        ^doubles xs (:x cw) ^doubles ys (:y cw)
+        ^ints roots roots
+        growing (chem/dividing cw)
+        parting (filter (fn [[t]] (< (- tick t) pinch-life)) (:divisions cw))]
+    (when (or (seq growing) (seq parting))
+      (let [sx (js/Float64Array. n) sy (js/Float64Array. n) k (js/Int32Array. n)]
+        (dotimes [i n]
+          (let [r (aget roots i)]
+            (aset sx r (+ (aget sx r) (near cx (aget xs i) w)))
+            (aset sy r (+ (aget sy r) (near cy (aget ys i) h)))
+            (aset k r (inc (aget k r)))))
+        (let [mid (fn [r] [(/ (aget sx r) (aget k r)) (/ (aget sy r) (aget k r))])
+              one (fn [c ch prog pinch l]
+                    (let [a (aget roots c) b (aget roots ch)]
+                      (when (not= a b)
+                        (let [[px py :as p] (mid a) [qx qy :as q] (mid b)]
+                          ;; (a pair that's ended up far apart, round the
+                          ;; wrap or torn by the current, isn't drawn joined)
+                          (when (< (js/Math.hypot (- qx px) (- qy py)) 140)
+                            {:p p :q q :k prog :pinch pinch :lin l :roots [a b]})))))]
+          (into (vec (keep (fn [[c ch prog l]] (one c ch prog 0 l)) growing))
+                (keep (fn [[t c ch _ _ l]] (one c ch 1 (/ (- tick t) pinch-life) l)) parting)))))))
+
+(defn- lineage-tint
+  "The colour cells of lineage `l` are drawn in."
+  [l]
+  (palette/hsl->rgb (mod (* 0.618034 l) 1.0) 0.5 0.6))
+
+(defn- draw-links!
+  "With cells off: a soft glowing link between each dividing pair,
+  thinning as it pinches."
+  [divs scale]
+  (let [^js ring (get-in @!pixi [:layers :ring])]
+    (doseq [{[px py] :p [qx qy] :q :keys [pinch lin]} divs]
+      (let [k (- 1 pinch)]
+        (-> ring (.moveTo px py) (.lineTo qx qy)
+            (.stroke #js {:width (* 2.4 k) :color (lineage-tint lin) :alpha (* 0.1 k) :cap "round"}))
+        (-> ring (.moveTo px py) (.lineTo qx qy)
+            (.stroke #js {:width (max (/ 1 scale) (* 0.7 k)) :color (lineage-tint lin) :alpha (* 0.35 k) :cap "round"}))))))
+
+(defn- new-divisions
+  "Divisions that finished since the last frame drew."
+  [cw]
+  (let [seen (:seen-div @!pixi)
+        ds   (:divisions cw)
+        seen (if (and seen (> seen (:tick cw))) -1 (or seen -1))
+        fresh (filterv (fn [[t]] (> t seen)) ds)]
+    (swap! !pixi assoc :seen-div (if (seq ds) (max seen (first (peek ds))) seen))
+    fresh))
+
+(defn- spawn-birth-flash!
+  "A soft flash where two cells have just parted, in their lineage's
+  colour, with a few slow sparks."
+  [x y l]
+  (let [{:keys [layers texture]} @!pixi
+        ^js layer (:sparks layers)
+        tint (lineage-tint l)]
+    (when-let [^js s (spark-sprite! layer texture)]
+      (set! (.-visible s) true)
+      (set! (.-tint s) 0xffffff)
+      (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0 :max 26 :size 0.55 :flash true}))
+    (when-let [^js s (spark-sprite! layer texture)]
+      (set! (.-visible s) true)
+      (set! (.-tint s) tint)
+      (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0 :max 40 :size 1.1 :flash true}))
+    (dotimes [_ 7]
+      (when-let [^js s (spark-sprite! layer texture)]
+        (let [a  (* 2 js/Math.PI (js/Math.random))
+              sp (+ 0.3 (* 0.5 (js/Math.random)))]
+          (set! (.-visible s) true)
+          (set! (.-tint s) tint)
+          (set! (.-spark s) #js {:x x :y y :vx (* sp (js/Math.cos a)) :vy (* sp (js/Math.sin a))
+                                 :life 0 :max (+ 24 (* 20 (js/Math.random)))
+                                 :size 0.08 :flash false}))))))
+
+;; ---------------------------------------------------------------------
 ;; Chemistry
 
 (defn- draw-light!
@@ -469,8 +558,14 @@
             (swap! !pixi assoc :area area)))
         (draw-light! cw)
         (move-motes! cw steps v)
-        (membrane/draw! cw v membranes? near)
-        (draw-chem! cw v picked bonds glow?)
+        (let [roots (chem/cluster-roots (:n cw) (:parent cw))
+              divs  (dividing cw roots v)
+              cells? (and membranes? (membrane/ready?))]
+          (membrane/draw! cw v membranes? near roots divs)
+          (draw-chem! cw v picked bonds glow?)
+          (when-not cells? (draw-links! divs scale))
+          (doseq [[_ _ _ x y l] (new-divisions cw)]
+            (spawn-birth-flash! x y l)))
         ;; the rings sent out by taps, faint and fading
         (let [^js ring (:ring layers) {:keys [cx cy]} v]
           (doseq [{:keys [x y age] :as wave} (:waves cw)]
@@ -504,7 +599,7 @@
 (defn forget!
   "Forget the drawings that belong to one soup (for a new one)."
   []
-  (swap! !pixi assoc :motes nil :area nil :seen nil)
+  (swap! !pixi assoc :motes nil :area nil :seen nil :seen-div nil)
   (membrane/forget!)
   (doseq [k [:motes :dots :halos :sparks]]
     (when-let [^js layer (get-in @!pixi [:layers k])]

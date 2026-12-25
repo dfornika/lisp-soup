@@ -24,8 +24,9 @@
   (let [{:keys [tick bonds clusters loose biggest formed broken energy acts reacted]} (chem/stats w)
         n (:n w)
         speed (/ (reduce + (map #(Math/hypot %1 %2) (:vx w) (:vy w))) n)]
-    (println (format "tick %6d  bonds %4d  loose %4d  biggest %4d  reacted %5d  speed %.2f  energy %.2f  copies %4d  %s"
+    (println (format "tick %6d  bonds %4d  loose %4d  biggest %4d  reacted %5d  speed %.2f  energy %.2f  copies %4d  dividing %3d  tree %4d  %s"
                      tick bonds loose biggest (or reacted 0) speed energy (:copies w 0)
+                     (count (chem/dividing w)) (count (:births w))
                      (pr-str (lineages w))))))
 
 (defn -main [& [ticks seed overrides]]

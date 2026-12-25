@@ -155,11 +155,39 @@ void main(void)
 
 (def ^:private flare-life 40)
 
+(defn ready?
+  "Whether membranes can be drawn here."
+  []
+  (some? @!m))
+
+(defn- neck
+  "Blobs along the line from a dividing cell's middle `p` to its copy's
+  `q`, so the two read as one cell with a waist: [[x y scale alpha] ...].
+  The waist narrows as the copy grows (`k` 0-1), and when the copy is
+  done (`pinch` 0-1) it fades shut from the middle out. (Fading, not
+  shrinking: shrunk blobs would each still make a tiny cell, a string
+  of beads.)"
+  [[px py] [qx qy] k pinch]
+  (let [d (js/Math.hypot (- qx px) (- qy py))
+        m (max 2 (js/Math.ceil (/ d 6)))
+        waist (* 0.62 (- 0.6 (* 0.2 k)))]
+    (for [j (range 1 m)
+          :let [t (/ j m)
+                ;; 0 at the middle, 1 at the ends
+                e (js/Math.abs (- (* 2 t) 1))
+                sc (* waist (+ 0.75 (* 0.25 e)))
+                ;; while pinching, the middle goes first
+                a (* 0.55 (max 0 (- 1 (* pinch (+ 1.6 (* -1.2 e))))))]
+          :when (> a 0.03)]
+      [(+ px (* t (- qx px))) (+ py (* t (- qy py))) sc a])))
+
 (defn draw!
   "Draw the membranes for soup `cw` around view centre (cx, cy), or hide
   them when `on?` is false. `near` maps a world coordinate to its copy
-  nearest the view."
-  [cw {:keys [cx cy scale]} on? near]
+  nearest the view. `roots` gives each particle's cluster root, and
+  `divs` the cells dividing now (see render's `dividing`): each pair is
+  drawn joined by a narrowing waist."
+  [cw {:keys [cx cy scale]} on? near roots divs]
   (when-let [{:keys [^js layer ^js uniforms ^js filter texture]} @!m]
     (set! (.-visible layer) (boolean on?))
     (when on?
@@ -169,11 +197,16 @@ void main(void)
       (set! (.. uniforms -uniforms -uRim) (max 1.5 (* 4 scale (.-resolution filter))))
       (let [{:keys [n w h ^ints parent ^ints lin tick]} cw
             ^doubles xs (:x cw) ^doubles ys (:y cw)
-            roots (chem/cluster-roots n parent)
+            ^ints roots roots
             sizes (js/Int32Array. n)
             _ (dotimes [i n] (aset sizes (aget roots i) (inc (aget sizes (aget roots i)))))
+            ;; a dividing cell and its copy show however small they are
+            _ (doseq [{[a b] :roots} divs] (aset sizes a (max 3 (aget sizes a))) (aset sizes b (max 3 (aget sizes b))))
             flares (filterv (fn [[t]] (< (- tick t) flare-life)) (:events cw))
-            need (+ n (count flares))
+            necks (into [] (mapcat (fn [{:keys [p q k pinch lin]}]
+                                     (map #(conj % lin) (neck p q k pinch))))
+                        divs)
+            need (+ n (count flares) (count necks))
             kids (.-children layer)]
         (while (< (.-length kids) need)
           (let [^js s (pixi/Sprite. texture)]
@@ -202,6 +235,15 @@ void main(void)
             (.set (.-scale s) sc sc)
             (set! (.-alpha s) (* 0.6 (- 1 age)))
             (set! (.-tint s) 0xffffff)))
+        ;; the waists of dividing cells
+        (let [base (+ n (count flares))]
+          (doseq [[k [x y sc a l]] (map-indexed vector necks)]
+            (let [^js s (aget kids (+ base k))]
+              (set! (.-visible s) true)
+              (.set (.-position s) x y)
+              (.set (.-scale s) sc sc)
+              (set! (.-alpha s) a)
+              (set! (.-tint s) (palette/hsl->rgb (mod (* 0.618034 l) 1.0) 0.5 0.6)))))
         (loop [k need]
           (when (< k (.-length kids))
             (set! (.-visible ^js (aget kids k)) false)

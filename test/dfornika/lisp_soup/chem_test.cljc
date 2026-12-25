@@ -159,13 +159,22 @@
         (is (some? copy-root))
         (is (= (chem/program w 0) (chem/program w copy-root)))
         (is (= {:lineage 5 :generation 1 :parent (chem/program base 0)}
-               (chem/lineage w copy-root)))
+               (dissoc (chem/lineage w copy-root) :birth)))
         (testing "and the copy carries the template's metadata"
           (is (= 0.9 (:stiff (meta (nth (:forms w) (first (filter #(= 'eat (first (nth (:forms w) %)))
                                                                     (chem/cluster w copy-root)))))))))
         (is (true? (boolean (consistent? w))))
         (testing "the swim particle it didn't need is still loose"
-          (is (neg? (aget (:parent w) 6))))))
+          (is (neg? (aget (:parent w) 6))))
+        (testing "the copy is born under its parent in the family tree, and the two part"
+          (let [b (:birth (chem/lineage w copy-root))
+                pb (:birth (chem/lineage w 0))]
+            (is (some? b))
+            (is (some? pb))
+            (is (= pb (:parent (get (:births w) b))))
+            (is (nil? (:parent (get (:births w) pb))))
+            (is (= (chem/program w copy-root) (:self (get (:births w) b))))
+            (is (= 1 (count (:divisions w))))))))
     (testing "copying costs energy"
       (let [w (chem/run (assoc-in base [:rules :code :copy-cost] 50.0) 400)]
         (is (zero? (:copies w)))))))
@@ -196,3 +205,29 @@
             d (- d (* 360 (Math/floor (/ (+ d 180) 360))))]
         (is (< (Math/abs (- (if (and (= want 180) (neg? d)) (+ d 360) d) want)) 20)
             (str "wanted " want ", got " d))))))
+
+(deftest family-tree
+  (testing "every seed cluster starts as a founder"
+    (let [w (chem/create 3 1.5 {:world {:particles 300 :area 200000}})
+          roots (filter #(and (neg? (aget (:parent w) %)) (pos? (aget (:lin w) %))) (range (:n w)))]
+      (is (seq roots))
+      (is (every? #(nil? (:parent (get (:births w) (aget (:born w) %)))) roots))
+      (is (= (count roots) (count (:births w))))))
+  (testing "the tree forgets extinct branches after a while, but keeps the
+            ancestors of the living, folding away the long-dead ones with
+            a single line below them"
+    (let [prune #'chem/prune-births
+          C {:fade 100 :tree-max 1000}
+          b0 {0 {:parent nil} 1 {:parent 0} 2 {:parent 1} 3 {:parent 1} 4 {:parent 3}
+              5 {:parent 2}}
+          b1 (prune b0 #{2 4} 10000 C)
+          b2 (prune b1 #{2 4} 20000 C)]
+      (is (= #{0 1 2 3 4 5} (set (keys b1))))
+      (is (= 10000 (:died (get b1 5))))
+      (is (nil? (:died (get b1 2))))
+      (is (= #{0 1 2 4} (set (keys b2))))
+      (is (= 1 (:parent (get b2 4))))
+      (testing "and past its size limit, the longest-dead leaves go first"
+        (let [b (into {0 {:parent nil}} (for [i (range 1 11)] [i {:parent 0 :died (* 10 i)}]))
+              out (prune b #{0} 50 {:fade 1000 :tree-max 6})]
+          (is (= #{0 6 7 8 9 10} (set (keys out)))))))))
