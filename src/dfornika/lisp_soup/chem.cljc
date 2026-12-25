@@ -183,7 +183,7 @@
             :extra      0.05     ; chance an extra part goes in
             :drift      0.1      ; how far numbers and :stiff drift when copied
             :steal      true}    ; a copier may take a part off the end of another cluster
-   :react  {:rate       0.6      ; slider: chance a touching reacting pair reacts, per tick
+   :react  {:rate       0.35     ; slider: chance a touching reacting pair reacts, per tick
             :unstable   1.0      ; slider: how much bigger clusters strain and crack
             :strain     30       ; a cluster this size feels the strain double
             :push       1.5      ; outward shove per unit of burst
