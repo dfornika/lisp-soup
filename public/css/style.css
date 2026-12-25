@@ -144,3 +144,21 @@ pre.code {
 .ops dd { margin: 0; color: var(--muted); }
 
 .seed { margin-top: 14px; color: #4f5470; font-size: 11.5px; }
+
+/* Chemistry: the mode switch, sliders and the table editor */
+.modes { display: inline-flex; gap: 0; }
+.modes button { border-radius: 0; }
+.modes button:first-child { border-radius: 8px 0 0 8px; }
+.modes button:last-child { border-radius: 0 8px 8px 0; border-left: none; }
+
+.tune { display: grid; gap: 6px; margin: 8px 0 4px; }
+.slider { display: grid; grid-template-columns: 7.5em 1fr 3em; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.slider input { width: 100%; accent-color: var(--accent); }
+.slider .value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.tune .row, .table-editor .row { display: flex; gap: 6px; margin-top: 4px; }
+.table-editor textarea {
+  width: 100%; margin-top: 6px; background: #090a12; color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+  font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace;
+}
+.table-editor .err { color: #ff9b8a; font-size: 12px; margin-top: 4px; }
