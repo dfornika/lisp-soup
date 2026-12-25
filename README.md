@@ -34,10 +34,24 @@ catch. The water drags harder across a bond than along it, so a waving
 chain glides along its length like an eel. `copy`, `bud`, `share` and
 `bite` do nothing yet.
 
+**Reactions** keep the soup from settling into a few big clumps. Each soup
+gets a random table of reactions: when a particle of one kind touches one
+of another (sometimes only with a third kind close by), they can change
+kind, let go of their bonds, and release a burst that shoves everything
+near apart, ripples the water and heats the neighbourhood. Hot particles
+jostle, pull less, can't bond, and react more readily, so one burst can
+set off others. The bigger a cluster grows the more strained it is: its
+bonds let go more often and its particles react more easily, so big
+clumps tend to blow apart. Each reaction throws out a few bright sparks,
+and **Sound** adds a soft crackle (off until you turn it on).
+
 **Tune** opens sliders for the table's strength, how far particles
-reach, how much a bond holds and the current, plus **New table** for a
-fresh random table and an EDN editor for the table itself. All the
-rules are in [`chem.cljc`](src/dfornika/lisp_soup/chem.cljc).
+reach, how much a bond holds, the current, how readily things react and
+how unstable big clumps are, plus **New table** and **New reactions** for
+fresh random ones, EDN editors for both, and a volume slider while the
+sound is on. All the rules are in
+[`chem.cljc`](src/dfornika/lisp_soup/chem.cljc).
+
 **Looking around.** Drag to pan (the soup wraps, so you can keep going),
 and pinch or use the mouse wheel to zoom in, up to 10×. **Fit** zooms back
 out to the whole soup. The view follows the cluster you tap; dragging
@@ -64,7 +78,8 @@ are `.cljs`.
 | `fluid.cljc` | the wrap-around water grid |
 | `seeds.cljc` | the hand-written programs the soup starts from, as EDN |
 | `rng.cljc` | counter-based random numbers, same on JVM and JS |
-| `render.cljs` | PixiJS drawing |
+| `render.cljs` | PixiJS drawing, sparks included |
+| `sound.cljs` | the crackle, with Web Audio |
 | `ui.cljs`, `state.cljs`, `app.cljs` | the page, controls, the Tune panel and the code panel |
 
 ## Running it

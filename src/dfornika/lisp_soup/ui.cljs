@@ -6,6 +6,7 @@
             [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.lang :as lang]
             [dfornika.lisp-soup.render :as render]
+            [dfornika.lisp-soup.sound :as sound]
             [dfornika.lisp-soup.state :as state]))
 
 ;; ---------------------------------------------------------------------
@@ -143,6 +144,13 @@
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
       "Tune"]
+     [:button {:on-click (fn []
+                           (let [on? (not (:sound? @state/app))]
+                             (if on? (sound/enable! (:volume @state/app)) (sound/disable!))
+                             (swap! state/app assoc :sound? on?)))
+               :class (when (:sound? @state/app) "on")
+               :title "The crackle of reactions"}
+      (if (:sound? @state/app) "Sound on" "Sound off")]
      (when picked
        [:button {:on-click #(swap! state/app update :follow? not)
                  :class (when follow? "on")
@@ -179,7 +187,9 @@
               :on-change #(state/set-chem-rule! path (js/parseFloat (.. % -target -value)))}]
      [:span.value (fmt (or v 0) (if (< step 1) 2 0))]]))
 
-(defn- table-editor []
+(defn- edn-editor
+  "A fold-out editor for the rule at `key` as EDN."
+  [key what check]
   (let [open? (r/atom false)
         text  (r/atom nil)
         err   (r/atom nil)]
@@ -187,10 +197,10 @@
       [:div.table-editor
        [:button.link {:on-click (fn []
                                   (when-not @open?
-                                    (reset! text (pr-str (:table @state/chem-rules)))
+                                    (reset! text (pr-str (get @state/chem-rules key)))
                                     (reset! err nil))
                                   (swap! open? not))}
-        (if @open? "Hide the table" "Edit the table as EDN")]
+        (if @open? (str "Hide the " what) (str "Edit the " what " as EDN"))]
        (when @open?
          [:div
           [:textarea {:value @text :rows 10 :spell-check false
@@ -199,12 +209,12 @@
            [:button {:on-click (fn []
                                  (try
                                    (let [t (reader/read-string @text)]
-                                     (if (map? t)
-                                       (do (state/set-chem-rule! [:table] t) (reset! err nil))
-                                       (reset! err "That isn't a map.")))
+                                     (if-let [problem (check t)]
+                                       (reset! err problem)
+                                       (do (state/set-chem-rule! [key] t) (reset! err nil))))
                                    (catch :default e (reset! err (str "Couldn't read it: " (.-message e))))))}
             "Apply"]
-           [:button {:on-click #(reset! text (pr-str (:table @state/chem-rules)))} "Reset"]]
+           [:button {:on-click #(reset! text (pr-str (get @state/chem-rules key)))} "Reset"]]
           (when @err [:div.err @err])])])))
 
 (defn- chem-tune []
@@ -213,10 +223,26 @@
    [slider "Reach" [:forces :r-max] 20 120 1]
    [slider "Bond strength" [:bonds :snap] 1.2 6 0.1]
    [slider "Current" [:water :current] 0 3 0.05]
+   [slider "Reactions" [:react :rate] 0 3 0.05]
+   [slider "Instability" [:react :unstable] 0 4 0.05]
    [:div.row
     [:button {:on-click state/new-table! :title "A new random table of who pulls whom"}
-     "New table"]]
-   [table-editor]])
+     "New table"]
+    [:button {:on-click state/new-reactions! :title "A new random table of reactions"}
+     "New reactions"]]
+   (when (:sound? @state/app)
+     [:label.slider
+      [:span.name "Volume"]
+      [:input {:type "range" :min 0 :max 1 :step 0.05 :value (:volume @state/app)
+               :on-change (fn [e]
+                            (let [v (js/parseFloat (.. e -target -value))]
+                              (swap! state/app assoc :volume v)
+                              (sound/set-volume! v)))}]
+      [:span.value (fmt (:volume @state/app) 2)]])
+   [edn-editor :table "table" #(when-not (map? %) "That isn't a map.")]
+   [edn-editor :reactions "reactions"
+    #(when-not (and (vector? %) (every? (fn [r] (and (map? r) (= 2 (count (:when r))))) %))
+       "That isn't a list of reactions like {:when [eat swim] :makes [glow swim] :burst 1.2}.")]])
 
 (defn- chem-help []
   [:div.help
@@ -237,6 +263,14 @@
     " swirls the water. Swimming costs energy, which seeps along bonds.
     The water drags harder across a bond than along it, so a waving chain
     glides like an eel."]
+   [:p "Some kinds react when they touch, by a random table of reactions
+    for each soup, sometimes only with a third kind nearby. A reaction can
+    change what the two particles are, snap their bonds, and throw out a
+    burst that shoves everything near apart, sets the water rippling and
+    heats it up. Hot particles jostle and react more readily, so one burst
+    can set off more. The bigger a clump grows, the more strained it gets:
+    its bonds let go and it reacts more easily, so big clumps tend to blow
+    apart."]
    [:p "Tap a cluster to read its code."]])
 
 (defn- chem-picked-view []
@@ -246,7 +280,7 @@
      [code-view program]]))
 
 (defn- chem-stats-line []
-  (when-let [{:keys [particles bonds clusters loose biggest formed broken tick]} @state/chem-stats]
+  (when-let [{:keys [particles bonds clusters loose biggest formed broken reacted tick]} @state/chem-stats]
     [:div.stats
      [:span particles " particles"]
      [:span bonds " bonds"]
@@ -255,6 +289,7 @@
      [:span "biggest " biggest]
      [:span formed " formed"]
      [:span broken " broken"]
+     [:span reacted " reactions"]
      [:span (fmt (/ tick 60) 0) " s"]]))
 
 (defn- panel []

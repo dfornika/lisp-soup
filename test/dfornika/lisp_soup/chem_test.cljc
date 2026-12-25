@@ -94,3 +94,33 @@
   (testing "glow shines"
     (let [w2 (chem/step (lone [['(glow 9) nil]]))]
       (is (> (aget (:glow w2) 0) 0.5)))))
+
+(deftest reactions
+  (testing "two touching particles react by the table: they change kind,
+            their forms change with them, and the burst heats and shoves"
+    (let [w (-> (lone [['(eat) nil] ['(swim 1) nil]])
+                (assoc-in [:rules :reactions] [{:when '[eat swim] :near nil
+                                                :makes '[glow do] :burst 2.0 :snap true}])
+                (assoc-in [:rules :react :rate] 1000.0))
+          ;; the pair are 11 apart; touching is under 10, so move them closer
+          w (assoc w :x (double-array [300.0 306.0]))
+          w1 (chem/step w)]
+      (is (= 1 (:reacted w1)))
+      (is (= '[glow do] (mapv #(nth chem/kinds (aget (:kind w1) %)) [0 1])))
+      (is (= '[glow do] (mapv first (:forms w1))))
+      (is (every? pos? (seq (:heat w1))))
+      (is (= 1 (count (:events w1))))
+      (is (true? (boolean (consistent? w1))))))
+  (testing "a reaction that needs a third kind nearby waits for it"
+    (let [w (-> (lone [['(eat) nil] ['(swim 1) nil]])
+                (assoc-in [:rules :reactions] [{:when '[eat swim] :near 'copy
+                                                :makes '[eat swim] :burst 1.0}])
+                (assoc-in [:rules :react :rate] 1000.0))
+          w (assoc w :x (double-array [300.0 306.0]))]
+      (is (zero? (:reacted (chem/run w 5))))))
+  (testing "a long run with reactions keeps the soup consistent"
+    (let [w (chem/run (chem/create 3 1.5 {:world {:particles 300 :area 200000}
+                                          :react {:rate 3.0}}) 300)]
+      (is (pos? (:reacted w)))
+      (is (true? (boolean (consistent? w))))
+      (is (= (seq (:kind w)) (map chem/kind-of (:forms w)))))))

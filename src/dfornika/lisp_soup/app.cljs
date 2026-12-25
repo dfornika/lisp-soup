@@ -2,6 +2,7 @@
   (:require [reagent.dom.client :as rdomc]
             [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.render :as render]
+            [dfornika.lisp-soup.sound :as sound]
             [dfornika.lisp-soup.state :as state]
             [dfornika.lisp-soup.ui :as ui]))
 
@@ -35,13 +36,15 @@
   (when-not @state/!chem
     (when-let [[w h] (render/canvas-size)]
       (state/new-soup! (:seed @state/app) w h)))
-  (let [{:keys [running? speed picked]} @state/app
+  (let [{:keys [running? speed picked sound?]} @state/app
         steps (if (and running? @state/!chem) (steps-this-frame speed) 0)]
     (when (pos? steps)
       (swap! state/!chem chem/run steps))
     (when-let [w @state/!chem]
       (follow! w ticker)
-      (render/draw! w steps picked))
+      (let [frames (/ (or (.-deltaMS ticker) 16.7) 16.7)
+            fresh  (render/draw! w steps picked frames)]
+        (when sound? (sound/crackle! fresh))))
     (when (zero? (mod (swap! !frame inc) 15))
       (state/refresh!))))
 
