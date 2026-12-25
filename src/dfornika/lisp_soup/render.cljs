@@ -458,7 +458,7 @@
 
 (def ^:private link-kind (.indexOf (clj->js (map str chem/kinds)) "link"))
 
-(def ^:private rope-segs 8)
+(def ^:private rope-segs 10)
 
 ;; the ropes, by the particle at their far end: #js {:link :pts :prev},
 ;; points in world units, kept near their link (unwrapped)
@@ -473,7 +473,15 @@
   [j i ax ay bx by rest fluid w h steps]
   (let [n (inc rope-segs)
         ^js old (.get !ropes j)
-        ^js rope (if (and old (== (.-link old) i))
+        seg (/ (* 1.12 rest) rope-segs)
+        ;; a rope left behind by a jump (a fast-forward, a new soup, a
+        ;; frame skipped) is laid out again
+        sane? (fn [^js r]
+                (let [^js pts (.-pts r)]
+                  (every? (fn [k] (< (js/Math.hypot (delta ax (aget pts (* 2 k)) w) (delta ay (aget pts (inc (* 2 k))) h))
+                                     (* 1.05 seg rope-segs)))
+                          (range 1 rope-segs))))
+        ^js rope (if (and old (== (.-link old) i) (sane? old))
                    old
                    (let [pts (js/Float64Array. (* 2 n))]
                      (dotimes [k n]
@@ -483,8 +491,7 @@
                      (let [r #js {:link i :pts pts :prev (js/Float64Array. pts)}]
                        (.set !ropes j r)
                        r)))
-        ^js pts (.-pts rope) ^js prev (.-prev rope)
-        seg (/ (* 1.12 rest) rope-segs)]
+        ^js pts (.-pts rope) ^js prev (.-prev rope)]
     ;; keep the middle near the link, the short way round
     (doseq [k (range 1 rope-segs)]
       (let [x (aget pts (* 2 k)) y (aget pts (inc (* 2 k)))
@@ -496,15 +503,16 @@
       (doseq [k (range 1 rope-segs)]
         (let [x (aget pts (* 2 k)) y (aget pts (inc (* 2 k)))
               [u v] (fluid/sample fluid (wrap x w) (wrap y h))
-              vx (* 0.9 (- x (aget prev (* 2 k))))
-              vy (* 0.9 (- y (aget prev (inc (* 2 k)))))]
+              ;; little damping: a slack rope keeps swinging and coils
+              vx (* 0.96 (- x (aget prev (* 2 k))))
+              vy (* 0.96 (- y (aget prev (inc (* 2 k)))))]
           (aset prev (* 2 k) x) (aset prev (inc (* 2 k)) y)
           (aset pts (* 2 k) (+ x vx (* 0.8 steps u)))
           (aset pts (inc (* 2 k)) (+ y vy (* 0.8 steps v))))))
     (aset pts 0 ax) (aset pts 1 ay)
     (aset pts (* 2 rope-segs) bx) (aset pts (inc (* 2 rope-segs)) by)
     ;; each segment back toward its length; the ends stay put
-    (dotimes [_ 3]
+    (dotimes [_ 4]
       (dotimes [k rope-segs]
         (let [a (* 2 k) b (* 2 (inc k))
               dx (- (aget pts b) (aget pts a)) dy (- (aget pts (inc b)) (aget pts (inc a)))
@@ -588,7 +596,9 @@
               (set! (.-visible s) true)
               (.set (.-position s) (near cx (aget xs j) w) (near cy (aget ys j) h))
               (.set (.-scale s) sc sc)
-              (set! (.-alpha s) (+ 0.018 (* 0.01 (min 2 level))))
+              ;; fainter the more particles share the glow, so a big
+              ;; colony doesn't blaze white
+              (set! (.-alpha s) (/ (+ 0.03 (* 0.015 (min 2 level))) (js/Math.sqrt (aget csize (aget cells j)))))
               (set! (.-tint s) (lineage-tint (aget lin j))))))))
     (loop [k @used]
       (when (< k (.-length kids))

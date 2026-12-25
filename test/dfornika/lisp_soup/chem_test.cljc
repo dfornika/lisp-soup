@@ -260,9 +260,13 @@
     (testing "a link's cells are cells of their own"
       (let [cells (chem/cell-roots (:n base) (:parent base) (:kind base))]
         (is (= [0 1 1 1 4 4 4] (vec cells)))))
-    (testing "and its tethers are long: the cells drift out to about their length"
-      (let [w (chem/run base 400)
-            d (fn [i j] (Math/hypot (- (aget (:x w) i) (aget (:x w) j)) (- (aget (:y w) i) (aget (:y w) j))))]
-        (is (< 30 (d 0 1) 65))
-        (is (< 30 (d 0 4) 65))
-        (is (< (d 1 2) 16))))))
+    (testing "and its tethers are long ropes: they pull far cells in to about
+              their length, but don't push near ones away"
+      (let [d (fn [w i j] (Math/hypot (- (aget (:x w) i) (aget (:x w) j)) (- (aget (:y w) i) (aget (:y w) j))))
+            far (chem/run (assoc base :x (double-array [300 400 411 422 200 189 178])) 400)
+            near (chem/run (assoc base :x (double-array [300 320 331 342 280 269 258])) 400)]
+        (is (< 40 (d far 0 1) 70))
+        (is (< 40 (d far 0 4) 70))
+        (is (< (d near 0 1) 40))
+        (is (< (d near 0 4) 40))
+        (is (< (d far 1 2) 16))))))
