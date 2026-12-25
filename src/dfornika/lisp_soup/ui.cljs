@@ -11,36 +11,104 @@
 ;; ---------------------------------------------------------------------
 ;; The soup
 
+(defn- local
+  "A pointer event's position on the canvas element."
+  [^js el ^js e]
+  (let [rect (.getBoundingClientRect el)]
+    [(- (.-clientX e) (.-left rect)) (- (.-clientY e) (.-top rect))]))
+
 (defn- tap!
   "Select the creature under a tap, or clear the selection."
-  [^js el ^js e]
+  [sx sy]
   (when-let [w @state/!world]
-    (let [rect (.getBoundingClientRect el)
-          sx   (- (.-clientX e) (.-left rect))
-          sy   (- (.-clientY e) (.-top rect))]
-      (when-let [{:keys [x y scale]} (render/screen->world w sx sy)]
-        (state/select! (:id (world/pick w x y (/ 22 scale))))))))
+    (when-let [{:keys [x y scale]} (render/screen->world w sx sy)]
+      (state/select! (:id (world/pick w x y (/ 22 scale)))))))
 
-(defn- stage []
-  (let [!el (atom nil)
-        !down (atom nil)]
+(defn- pinch-shape [pts]
+  (let [[[ax ay] [bx by]] (vals pts)]
+    {:d (js/Math.hypot (- bx ax) (- by ay))
+     :mx (/ (+ ax bx) 2) :my (/ (+ ay by) 2)}))
+
+(defn- stage
+  "The canvas. A tap selects a creature; dragging pans; two fingers pinch
+  to zoom (and pan with their midpoint); the mouse wheel zooms around the
+  pointer."
+  []
+  (let [!el    (atom nil)
+        ;; pointers down: id -> [x y]
+        !down  (atom {})
+        ;; the gesture so far: {:start [x y] :t ms :moved? bool :pinch {...}}
+        !g     (atom nil)
+        on-wheel (fn [^js e]
+                   (.preventDefault e)
+                   (when-let [w @state/!world]
+                     (let [[sx sy] (local @!el e)
+                           ;; line-based wheels report small numbers
+                           dy (* (.-deltaY e) (if (= 1 (.-deltaMode e)) 30 1))]
+                       (render/zoom-at! w sx sy (js/Math.exp (* -0.0015 dy)))
+                       (swap! state/app assoc :zoomed? (render/zoomed?)))))]
     (r/create-class
      {:display-name "stage"
-      :component-did-mount (fn [] (render/attach! @!el))
-      :component-will-unmount (fn [] (render/detach!))
+      :component-did-mount
+      (fn []
+        (render/attach! @!el)
+        ;; a non-passive listener, so the page doesn't scroll as well
+        (.addEventListener @!el "wheel" on-wheel #js {:passive false}))
+      :component-will-unmount
+      (fn []
+        (.removeEventListener @!el "wheel" on-wheel)
+        (render/detach!))
       :reagent-render
       (fn []
         [:div.stage
          {:ref (fn [el] (reset! !el el))
-          ;; a tap is a press and release close together; anything else
-          ;; is ignored, so scrolling the page on a phone doesn't select
-          :on-pointer-down (fn [e] (reset! !down [(.-clientX e) (.-clientY e) (js/Date.now)]))
-          :on-pointer-up   (fn [e]
-                             (when-let [[x y t] @!down]
-                               (when (and (< (js/Math.hypot (- (.-clientX e) x) (- (.-clientY e) y)) 12)
-                                          (< (- (js/Date.now) t) 600))
-                                 (tap! @!el e)))
-                             (reset! !down nil))}])})))
+          :on-pointer-down
+          (fn [^js e]
+            (let [p (local @!el e)]
+              (.setPointerCapture @!el (.-pointerId e))
+              (swap! !down assoc (.-pointerId e) p)
+              (case (count @!down)
+                1 (reset! !g {:start p :t (js/Date.now) :moved? false})
+                2 (swap! !g assoc :moved? true :pinch (pinch-shape @!down))
+                nil)))
+          :on-pointer-move
+          (fn [^js e]
+            (let [id (.-pointerId e)]
+              (when-let [[px py] (get @!down id)]
+                (let [[x y :as p] (local @!el e)
+                      w @state/!world]
+                  (swap! !down assoc id p)
+                  (when w
+                    (if (= 2 (count @!down))
+                      ;; pinch: zoom by the change in spread, pan with the midpoint
+                      (let [{:keys [d mx my] :as now} (pinch-shape @!down)
+                            {d0 :d mx0 :mx my0 :my} (:pinch @!g)]
+                        (when (and d0 (pos? d0))
+                          (render/zoom-at! w mx my (/ d d0))
+                          (render/pan! w (- mx mx0) (- my my0)))
+                        (swap! !g assoc :pinch now))
+                      (let [[sx sy] (:start @!g)]
+                        (when (or (:moved? @!g)
+                                  (> (js/Math.hypot (- x sx) (- y sy)) 8))
+                          (swap! !g assoc :moved? true)
+                          (render/pan! w (- x px) (- y py)))))
+                    (swap! state/app assoc :zoomed? (render/zoomed?)))))))
+          :on-pointer-up
+          (fn [^js e]
+            (let [id (.-pointerId e)
+                  g  @!g]
+              (when (and (= 1 (count @!down)) g (not (:moved? g))
+                         (< (- (js/Date.now) (:t g)) 600))
+                (apply tap! (local @!el e)))
+              (swap! !down dissoc id)
+              (when (empty? @!down) (reset! !g nil))
+              ;; one finger left after a pinch: carry on as a pan
+              (when (= 1 (count @!down))
+                (swap! !g assoc :pinch nil))))
+          :on-pointer-cancel
+          (fn [^js e]
+            (swap! !down dissoc (.-pointerId e))
+            (when (empty? @!down) (reset! !g nil)))}])})))
 
 ;; ---------------------------------------------------------------------
 ;; Buttons
@@ -64,12 +132,18 @@
      [:button {:on-click (fn []
                            (when-let [[w h] (render/canvas-size)]
                              (render/reset-creatures!)
+                             (render/reset-view!)
+                             (swap! state/app assoc :zoomed? false)
                              (state/new-soup! w h)))
                :title "Start a new soup from a new seed"}
       "New soup"]
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
-      "Code"]]))
+      "Code"]
+     (when (:zoomed? @state/app)
+       [:button {:on-click (fn [] (render/reset-view!) (swap! state/app assoc :zoomed? false))
+                 :title "Zoom back out to the whole soup"}
+        "Fit"])]))
 
 ;; ---------------------------------------------------------------------
 ;; The panel

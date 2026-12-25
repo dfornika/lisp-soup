@@ -54,6 +54,10 @@ cheap fluid: a swirling background current, plus whatever the creatures
 do to it (swimming pushes water back, `stir` spins it). The faint drifting
 motes show the flow.
 
+**Looking around.** Tap a creature to read its code. Drag to pan (the
+world wraps, so you can keep going), and pinch or use the mouse wheel to
+zoom in, up to 6×. **Fit** zooms back out to the whole soup.
+
 Each soup comes from a seed (in the URL, `?seed=42`), and the whole
 simulation is deterministic, so the same seed replays the same soup.
 
