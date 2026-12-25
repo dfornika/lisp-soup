@@ -377,14 +377,19 @@
             (.set (.-scale s) sc sc))
           (set! (.-tint s) (nth kind-tints (aget kind i)))))
       (.clear g)
-      (dotimes [j n]
-        (let [i (aget parent j)]
-          (when (>= i 0)
-            (let [x1 (aget px i) y1 (aget py i) x2 (aget px j) y2 (aget py j)]
-              ;; a bond across the view's edge would streak over everything
-              (when (and (< (js/Math.abs (- x1 x2)) (/ w 2)) (< (js/Math.abs (- y1 y2)) (/ h 2)))
-                (-> g (.moveTo x1 y1) (.lineTo x2 y2)))))))
-      (.stroke g #js {:width 1.4 :color 0xb8c4ff :alpha 0.35})
+      ;; stiff bonds drawn thick, floppy tethers thin: three passes
+      (let [^doubles stiff (:stiff cw)]
+        (doseq [[lo hi width alpha] [[0.0 0.4 0.7 0.28] [0.4 0.7 1.3 0.33] [0.7 1.01 2.0 0.38]]]
+          (.beginPath g)
+          (dotimes [j n]
+            (let [i (aget parent j)
+                  st (if stiff (aget stiff j) 0.5)]
+              (when (and (>= i 0) (>= st lo) (< st hi))
+                (let [x1 (aget px i) y1 (aget py i) x2 (aget px j) y2 (aget py j)]
+                  ;; a bond across the view's edge would streak over everything
+                  (when (and (< (js/Math.abs (- x1 x2)) (/ w 2)) (< (js/Math.abs (- y1 y2)) (/ h 2)))
+                    (-> g (.moveTo x1 y1) (.lineTo x2 y2)))))))
+          (.stroke g #js {:width width :color 0xb8c4ff :alpha alpha})))
       (.clear ring)
       (when picked
         (doseq [i (chem/cluster cw (chem/root-of cw picked))]
