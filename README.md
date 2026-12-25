@@ -96,19 +96,27 @@ shell (armour against bites, which slows its swimming), venom (stings
 whoever eats it) and tough (shrugs off venom it eats). A copy's parts
 take its parent's traits, each drifted a little; a grafted branch takes
 the biter's; digested particles lose theirs, and their lineage. Seed
-clusters start with a few low traits each. A bite lands with a chance of 50% plus twice the biter's fang
+clusters start with traits of their own, up to 0.8 each (half of them none). A bite lands with a chance of 50% plus twice the biter's fang
 less the prey's shell (between 3% and 97%), so a shell is useless once
 hunters' fangs catch up with it, and a fang is wasted on prey without
 shells. A venomous meal costs the biter energy, and may cost it the limb
 it bit with, unless it's tough. Every trait costs upkeep (a little
 energy per particle per tick), so a trait nobody needs drifts away
-again. Copies drift each trait by up to ±0.06, so they can climb and
-fall. (So far, lineages get too few generations for the race to run far:
-see the lab notes in the pull request.) Shelled cells have paler, thicker rims; a hunter's bite glows red,
+again. Copies drift each trait by up to ±0.1, so they can climb and
+fall. Copies come quicker than they used to (a copier waits less for
+parts, reaches further for them, and they cost less), so lineages run to
+30 or 40 generations in 9,000 ticks. Even so, in the lab the traits
+hold near where the seeds started rather than climbing or cycling:
+hunters stay too few to press the prey hard. Shelled cells have paler, thicker rims; a hunter's bite glows red,
 the sharper the brighter; venomous cells glow acid green. A bite turned
 by a shell flashes white, a sting flashes green. **Race** opens a chart
 of the race over time: hunters' average fang and tough against
-everyone else's average shell and venom, over cells of a lineage.
+everyone else's average shell and venom, over cells of a lineage, and
+below it, dashed, how many hunters, shelled cells and venomous cells
+there are (a trait of 0.15 or more counts). **Colour: traits** (beside
+it) paints cells by what they are instead of whose they are: hunters
+red, shelled cells blue, venomous cells green, plain ones grey, blends
+between; **Colour: family** goes back to one colour per lineage.
 
 **Tree** opens the family tree: time runs left to right, each line is
 one cell from its birth to now (or to when it was last seen), copies

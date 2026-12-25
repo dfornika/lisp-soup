@@ -35,6 +35,8 @@
                       :tree?    false
                       ;; the arms-race chart
                       :race?    false
+                      ;; cells coloured by :lineage, or by :phenotype (what they are)
+                      :colour-by :lineage
                       ;; the birth picked in the tree (its family lights up)
                       :tree-pick nil
                       :volume   0.5

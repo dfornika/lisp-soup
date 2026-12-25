@@ -180,10 +180,10 @@
             ;; itself, part by part, from loose particles near it
             :max-copy   24       ; clusters with a cell bigger than this don't copy
             :max-colony 72       ; nor clusters bigger than this, all their cells together
-            :copy-cost  0.4      ; energy each part costs
-            :grab       110      ; how far it reaches for a part
-            :tug        0.15     ; how hard it draws the part in
-            :patience   400      ; ticks it waits for a part before going on without it
+            :copy-cost  0.25     ; energy each part costs
+            :grab       160      ; how far it reaches for a part
+            :tug        0.3      ; how hard it draws the part in
+            :patience   120      ; ticks it waits for a part before going on without it
             :lifetime   3000     ; ticks a copy can take before it's given up
             :slip       0.06     ; chance a part of the wrong kind goes in
             :drop       0.04     ; chance a part (and what hangs off it) is left out
@@ -197,16 +197,17 @@
             :split      0.6      ; how hard they're pushed apart at the end
             :link-cost  1.0      ; energy a daughter staying tethered costs (for its link)
             ;; biting: `bite` takes one piece of a neighbour of another lineage
-            :bite-rate  0.15     ; chance a bite that runs is tried, each tick
+            :bite-rate  0.3      ; chance a bite that runs is tried, each tick
             :bite-reach 16       ; how close the prey must be
             :bite-cost  0.15     ; energy each try costs
             :bite-size  3        ; a branch this small (or a whole cluster) goes in one bite; else just a tip
-            :bite-gain  0.5      ; energy the biter gets per particle digested
+            :bite-gain  1.5      ; energy the biter gets per particle digested
             :graft      0.15     ; chance an intact branch is grafted on whole, not digested
             :digest-heat 2.0     ; heat a digested particle gets (it can't bond till it cools)
             ;; the arms race: traits every particle carries (see `trait-keys`)
-            :trait-step 0.12     ; how far a trait can drift when copied
-            :upkeep     0.0003   ; energy per particle per tick, per unit of all traits
+            :trait-step 0.2      ; how far a trait can drift when copied
+            :trait-seed 0.8      ; the most of each trait a seed cluster can start with
+            :upkeep     0.00015  ; energy per particle per tick, per unit of all traits
             :shell-slow 0.6      ; how much a full shell slows swimming
             :bite-edge  2.0      ; how much fang beyond shell raises a bite's chance (from 50%)
             :sting      2.0      ; energy a biter loses per particle of full venom it eats
@@ -420,7 +421,8 @@
       :traits (let [rt (rng/stream seed 108)
                     by-lin (into {} (for [l (distinct (keep :lin all))]
                                       [l (vec (for [_ trait-keys]
-                                                (if (< (rt) 0.5) 0.0 (/ (Math/round (* 100.0 (* 0.3 (rt)))) 100.0))))]))]
+                                                (let [spread (double (get-in rs [:code :trait-seed] 0.3))]
+                                                  (if (< (rt) 0.5) 0.0 (/ (Math/round (* 100.0 (* spread (rt)))) 100.0)))))]))]
                 (double-array (mapcat #(if-let [l (:lin %)] (by-lin l) [0.0 0.0 0.0 0.0]) all)))
       :gen (int-array n)
       ;; every individual is a birth: the seed clusters are the first,
@@ -1335,8 +1337,10 @@
     (zipmap (cons :cells trait-keys) (cons cells arrs))))
 
 (defn race-sample
-  "How the arms race stands: [tick hunters prey fang tough shell venom],
-  counting cells of two or more particles that belong to a lineage. Hunters are cells with a
+  "How the arms race stands: [tick hunters prey fang tough shell venom
+  fanged shelled venomous], counting cells of two or more particles that
+  belong to a lineage. The last three count cells with that trait at
+  0.15 or more (fanged ones among hunters). Hunters are cells with a
   `bite` in them; their fang and tough are averaged over hunters, and
   shell and venom over everyone else."
   [tick {:keys [^ints cells ^doubles fang ^doubles shell ^doubles venom ^doubles tough]} ^ints kind ^ints lin]
@@ -1348,16 +1352,19 @@
       (let [c (aget cells i)]
         (aset size c (inc (aget size c)))
         (when (== (aget kind i) bk) (aset bites c 1))))
-    (loop [c 0 nh 0 np 0 f 0.0 t 0.0 sh 0.0 v 0.0]
+    (loop [c 0 nh 0 np 0 f 0.0 t 0.0 sh 0.0 v 0.0 nf 0 ns 0 nv 0]
       (if (< c n)
         ;; (families only: cells of a lineage, not chance clumps)
         (if (and (== (aget cells c) c) (>= (aget size c) 2) (or (nil? lin) (pos? (aget lin c))))
-          (if (pos? (aget bites c))
-            (recur (inc c) (inc nh) np (+ f (aget fang c)) (+ t (aget tough c)) sh v)
-            (recur (inc c) nh (inc np) f t (+ sh (aget shell c)) (+ v (aget venom c))))
-          (recur (inc c) nh np f t sh v))
+          (let [ns (if (>= (aget shell c) 0.15) (inc ns) ns)
+                nv (if (>= (aget venom c) 0.15) (inc nv) nv)]
+            (if (pos? (aget bites c))
+              (recur (inc c) (inc nh) np (+ f (aget fang c)) (+ t (aget tough c)) sh v
+                     (if (>= (aget fang c) 0.15) (inc nf) nf) ns nv)
+              (recur (inc c) nh (inc np) f t (+ sh (aget shell c)) (+ v (aget venom c)) nf ns nv)))
+          (recur (inc c) nh np f t sh v nf ns nv))
         (let [avg (fn [x k] (if (pos? k) (/ (Math/round (* 1000.0 (/ x k))) 1000.0) 0.0))]
-          [tick nh np (avg f nh) (avg t nh) (avg sh np) (avg v np)])))))
+          [tick nh np (avg f nh) (avg t nh) (avg sh np) (avg v np) nf ns nv])))))
 
 (defn living-births
   "The births that have a living cell (of two particles or more) now: a
