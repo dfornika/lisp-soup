@@ -36,10 +36,11 @@
 
 (defn- size-rules
   "A soup sized for a canvas `w` by `h` pixels: a small screen gets a
-  smaller world with fewer creatures, so they aren't drawn tiny."
+  smaller world with fewer creatures (half the full size at least), so
+  they aren't drawn too tiny and a phone keeps up."
   [w h]
   (let [{:keys [area max-pop population]} (:world rules/default-rules)
-        k (max 0.38 (min 1.0 (/ (* 1.5 w h) area)))]
+        k (max 0.5 (min 1.0 (/ (* 3 w h) area)))]
     {:world {:area       (* k area)
              :max-pop    (js/Math.round (* k max-pop))
              :population (js/Math.round (* k population))}}))

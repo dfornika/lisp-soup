@@ -14,10 +14,10 @@ by little bolts. So the body has the same shape as the code tree. Dots
 along a segment are the atoms in that list (instructions, senses,
 numbers).
 
-Every creature has a **head** with eyes at the front, where its root list
+Every creature has a **head** at the front, where its root list
 starts. A list with no lists inside it is the end of a limb, and grows a
 little **tail**, unless it reads `light`: then it ends in another head,
-an eye on a stalk. Long segments bend in the middle as well as at their
+a head on a stalk. Long segments bend in the middle as well as at their
 bolts, so bodies flex in a wave from head to tail, bend away from the
 current and trail behind a turn. Floppy segments sway the most.
 
@@ -74,7 +74,7 @@ motes show the flow.
 
 **Looking around.** Tap a creature to read its code. Drag to pan (the
 world wraps, so you can keep going), and pinch or use the mouse wheel to
-zoom in, up to 6×. **Fit** zooms back out to the whole soup.
+zoom in, up to 10×. **Fit** zooms back out to the whole soup.
 The view follows the creature you tap, keeping it in the middle across
 the wrap; dragging stops that, and **Follow** turns it back on.
 

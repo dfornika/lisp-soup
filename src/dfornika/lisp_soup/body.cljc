@@ -8,7 +8,7 @@
 
   Every body has a head at the front, where the root list starts. A list
   with no lists inside it is a limb's end: it grows a little tail, unless
-  it reads the light, in which case it ends in another head (an eye on a
+  it reads the light, in which case it ends in another head (on a
   stalk). Metadata `:head` overrides that either way (0.5 or more: a
   head; less: a tail), and like the rest of the metadata it drifts and
   spreads as a plasmid, so heads can come and go down a line.
