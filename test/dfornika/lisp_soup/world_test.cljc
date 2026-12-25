@@ -31,3 +31,39 @@
   (let [w (world/create 1 1.0)
         c (first (:creatures w))]
     (is (= (:id c) (:id (world/pick w (:x c) (:y c) 5))))))
+
+(defn- two-creatures
+  "An empty soup with two creatures of different lines side by side."
+  [prog-a prog-b energy-a]
+  (let [w (world/create 1 1.0 {:world {:population 0 :min-pop 0}})
+        mk (fn [id prog x energy]
+             (assoc (world/new-creature {:program prog :hue 0.5 :x x :y 300.0
+                                         :heading 0.0 :energy energy :name (str id)})
+                    :id id :lineage id :born 0 :max-age 100000))]
+    (assoc w :creatures [(mk 1 prog-a 300.0 energy-a) (mk 2 prog-b 320.0 20.0)]
+             :next-id 3)))
+
+(deftest biting
+  (let [w  (two-creatures '(do (bite)) '(do (eat) (glow 1)) 10.0)
+        w1 (world/step w)
+        [a b] (:creatures w1)]
+    (is (= 1 (:bites w1)))
+    (is (= 1 (:bites a)))
+    (is (> (:energy a) 10.0) "the biter gains")
+    (is (< (:energy b) 19.0) "the bitten loses")
+    (testing "kin don't bite kin"
+      (let [w (update w :creatures (fn [cs] (mapv #(assoc % :lineage 1) cs)))]
+        (is (zero? (:bites (world/step w))))))))
+
+(deftest budding
+  (let [prog '(do (glow 1) (do (eat) (bud)))
+        w  (two-creatures prog '(do (eat)) 30.0)
+        w1 (world/step w)
+        bud (some #(when (= 1 (:parent %)) %) (:creatures w1))]
+    (is (= 1 (:buds w1)))
+    (is (= 3 (count (:creatures w1))))
+    (is (some? bud))
+    (testing "the bud is the root with the limb that holds the bud"
+      (is (= 'do (first (:program bud))))
+      (is (= 2 (count (:program bud)))))
+    (is (< (:energy (first (:creatures w1))) 30.0))))

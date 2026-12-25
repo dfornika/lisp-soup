@@ -3,16 +3,20 @@
   rule changes still give a lively soup before anyone watches one.
 
     clojure -M:lab            30000 ticks from seed 1
-    clojure -M:lab 60000 7    60000 ticks from seed 7"
+    clojure -M:lab 60000 7    60000 ticks from seed 7
+
+  `top` is the share of the soup held by its most common seed line, so
+  it shows whether one line is taking over."
   (:require [dfornika.lisp-soup.lang :as lang]
             [dfornika.lisp-soup.world :as world]))
 
 (defn report [w]
-  (let [{:keys [tick population births deaths shares immigrants generation
-                lineages mean-nodes names]} (world/stats w)]
-    (println (format "tick %6d  pop %3d  births %5d  deaths %5d  shares %4d  immigrants %3d  max gen %3d  lineages %2d  mean size %.1f  %s"
-                     tick population births deaths shares immigrants generation
-                     lineages mean-nodes (into (sorted-map) names)))))
+  (let [{:keys [tick population births deaths shares bites buds immigrants generation
+                lineages mean-nodes names]} (world/stats w)
+        top (if (pos? population) (/ (reduce max 0 (vals names)) (double population)) 0.0)]
+    (println (format "tick %6d  pop %3d  births %5d  buds %4d  deaths %5d  bites %5d  shares %4d  immigrants %3d  max gen %3d  lineages %2d  top %3.0f%%  mean size %.1f  %s"
+                     tick population births buds deaths bites shares immigrants generation
+                     lineages (* 100 top) mean-nodes (into (sorted-map) names)))))
 
 (defn -main [& [ticks seed]]
   (let [ticks (Long/parseLong (or ticks "30000"))
