@@ -55,7 +55,8 @@
    :curve [-1.0 1.0]
    :stiff [0.0 1.0]
    :hue   [0.0 1.0]
-   :width [2.0 14.0]})
+   :width [2.0 14.0]
+   :head  [0.0 1.0]})   ; 0.5 or more: this list ends in a head
 
 (defn clamp [x lo hi] (max lo (min hi x)))
 

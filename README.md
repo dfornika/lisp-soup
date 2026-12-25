@@ -14,13 +14,22 @@ by little bolts. So the body has the same shape as the code tree. Dots
 along a segment are the atoms in that list (instructions, senses,
 numbers).
 
+Every creature has a **head** with eyes at the front, where its root list
+starts. A list with no lists inside it is the end of a limb, and grows a
+little **tail**, unless it reads `light`: then it ends in another head,
+an eye on a stalk. Long segments bend in the middle as well as at their
+bolts, so bodies flex in a wave from head to tail, bend away from the
+current and trail behind a turn. Floppy segments sway the most.
+
 **Metadata sets the look; code sets the behaviour.** Metadata on a list,
 
 ```clojure
 ^{:hue 0.3 :len 22 :curve -0.6 :stiff 0.2 :width 8} (eat)
 ```
 
-sets that segment's colour, length, bend, stiffness and thickness. Keys
+sets that segment's colour, length, bend, stiffness and thickness, and
+`:head` (0 to 1) decides a limb's end: 0.5 or more grows a head there,
+less gives it a tail. Keys
 left out are filled in from a hash of the code inside the list, so the
 same code always looks the same, and a small change in the code can bend
 or recolour a limb. Stiffness matters physically too: stiff bodies swim

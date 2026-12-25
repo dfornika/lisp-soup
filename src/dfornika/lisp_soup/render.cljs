@@ -193,75 +193,148 @@
 ;; ---------------------------------------------------------------------
 ;; Creatures
 
-(defn- quad-point
-  "The point `t` (0-1) along a segment's curve, in its own coordinates."
-  [len curve t]
-  (let [cx (/ len 2) cy (/ (* curve len) 2) u (- 1 t)]
-    [(+ (* 2 u t cx) (* t t len))
-     (* 2 u t cy)]))
-
 (def ^:private mark-colours
   {:act 0xfff3c4 :sense 0xc8f7ff :control 0xe9d1ff :math 0xb8c0d8 :num 0x8088a8 :sym 0x8088a8})
 
-(defn- draw-segment
-  "One segment as a Graphics: a soft halo, the bar, a highlight down its
-  middle, dots for the atoms in its list, and a bolt where it joins."
-  [{:keys [len curve width hue marks parent depth]}]
-  (let [^js g  (pixi/Graphics.)
-        col    (palette/hsl->rgb hue 0.62 0.52)
-        light  (palette/hsl->rgb hue 0.85 0.78)
-        dark   (palette/hsl->rgb hue 0.45 0.2)
-        cx     (/ len 2)
-        cy     (/ (* curve len) 2)
-        path   (fn [] (-> g (.moveTo 0 0) (.quadraticCurveTo cx cy len 0)))]
+(def ^:private eye-dark 0x0c0e18)
+
+(defn- seg-colours [hue]
+  {:col   (palette/hsl->rgb hue 0.62 0.52)
+   :light (palette/hsl->rgb hue 0.85 0.78)
+   :dark  (palette/hsl->rgb hue 0.45 0.2)
+   :pale  (palette/hsl->rgb hue 0.7 0.66)})
+
+(defn- draw-head!
+  "A head: a bulb a little wider than its segment, with one or two eyes
+  looking along `dir` (1 for +x, -1 for -x), centred near (x, 0)."
+  [^js g x r dir eyes {:keys [col light pale]}]
+  (let [hx (+ x (* dir 0.3 r))
+        ex (+ x (* dir 0.75 r))]
+    (-> g (.circle hx 0 (* 1.7 r)) (.fill #js {:color col :alpha 0.1}))
+    (-> g (.ellipse hx 0 (* 1.12 r) (* 0.95 r)) (.fill #js {:color pale :alpha 0.96}))
+    (-> g (.ellipse (- hx (* dir 0.12 r)) (* -0.25 r) (* 0.6 r) (* 0.4 r))
+        (.fill #js {:color light :alpha 0.5}))
+    (doseq [ey (if (= 1 eyes) [0] [(* -0.42 r) (* 0.42 r)])]
+      (let [er (* (if (= 1 eyes) 0.36 0.28) r)]
+        (-> g (.circle ex ey er) (.fill #js {:color 0xffffff :alpha 0.95}))
+        (-> g (.circle (+ ex (* dir 0.3 er)) ey (* 0.5 er)) (.fill #js {:color eye-dark :alpha 1}))))))
+
+(defn- draw-piece
+  "One piece of a segment as a Graphics: a soft halo, the bar and a
+  highlight along its curve, the dots for the atoms that fall on it, and
+  on the first piece the bolt joining it to its parent (or the creature's
+  head, for the root), on the last a head if the limb ends in one."
+  [{:keys [width parent head eyes depth] :as seg} {plen :len :keys [qx qy]} k n marks colours]
+  (let [^js g (pixi/Graphics.)
+        {:keys [col light dark]} colours
+        path  (fn [] (-> g (.moveTo 0 0) (.quadraticCurveTo qx qy plen 0)))]
     (-> (path) (.stroke #js {:width (* 2.6 width) :color col :alpha 0.1 :cap "round"}))
     (-> (path) (.stroke #js {:width width :color col :alpha 0.92 :cap "round"}))
     (-> (path) (.stroke #js {:width (max 1 (* 0.3 width)) :color light :alpha 0.55 :cap "round"}))
-    (let [n (count marks)]
-      (doseq [[i kind] (map-indexed vector marks)]
-        (let [[x y] (quad-point len curve (/ (+ i 1) (+ n 1)))
-              r     (* width (if (= kind :num) 0.14 0.2))]
-          (-> g (.circle x y r) (.fill #js {:color (mark-colours kind 0xffffff) :alpha 0.85})))))
-    (if parent
-      ;; the bolt joining it to its parent
-      (let [r (max 2.2 (* 0.42 width))]
-        (-> g (.circle 0 0 r) (.fill #js {:color dark :alpha 0.95}))
-        (-> g (.circle 0 0 r) (.stroke #js {:width (max 0.8 (* 0.12 width)) :color 0xd8dcef :alpha 0.75}))
-        (-> g (.circle 0 0 (* 0.35 r)) (.fill #js {:color 0xd8dcef :alpha 0.8})))
-      ;; the head: a bright nucleus
-      (do (-> g (.circle 0 0 (* 0.75 width)) (.fill #js {:color light :alpha 0.25}))
-          (-> g (.circle 0 0 (* 0.42 width)) (.fill #js {:color 0xffffff :alpha 0.9}))))
+    (doseq [[kind x y] marks]
+      (-> g (.circle x y (* width (if (= kind :num) 0.14 0.2)))
+          (.fill #js {:color (mark-colours kind 0xffffff) :alpha 0.85})))
+    (when (zero? k)
+      (if parent
+        (let [r (max 2.2 (* 0.42 width))]
+          (-> g (.circle 0 0 r) (.fill #js {:color dark :alpha 0.95}))
+          (-> g (.circle 0 0 r) (.stroke #js {:width (max 0.8 (* 0.12 width)) :color 0xd8dcef :alpha 0.75}))
+          (-> g (.circle 0 0 (* 0.35 r)) (.fill #js {:color 0xd8dcef :alpha 0.8})))
+        ;; the root's start is the front of the creature: its head
+        (draw-head! g 0 (max 3.2 (* 0.9 width)) -1 eyes colours)))
+    (when (and (= k (dec n)) (= head :end))
+      (draw-head! g plen (max 2.4 (* 0.75 width)) 1 eyes colours))
     (set! (.-zIndex g) (- depth))
     g))
 
+(def ^:private tail-pieces 3)
+
+(defn- draw-tail-piece
+  "One of a tail's three pieces, thinner each time, the last ending in a
+  small fin."
+  [i tlen width {:keys [col light]}]
+  (let [^js g (pixi/Graphics.)
+        w (* width (nth [0.5 0.32 0.18] i))]
+    (-> g (.moveTo 0 0) (.lineTo tlen 0)
+        (.stroke #js {:width w :color col :alpha 0.85 :cap "round"}))
+    (-> g (.moveTo 0 0) (.lineTo tlen 0)
+        (.stroke #js {:width (max 0.6 (* 0.35 w)) :color light :alpha 0.45 :cap "round"}))
+    (when (= i (dec tail-pieces))
+      (-> g (.ellipse (* 1.1 tlen) 0 (* 0.75 tlen) (max 1.4 (* 0.42 width)))
+          (.fill #js {:color col :alpha 0.35}))
+      (-> g (.ellipse (* 1.1 tlen) 0 (* 0.45 tlen) (max 0.8 (* 0.18 width)))
+          (.fill #js {:color light :alpha 0.35})))
+    g))
+
 (defn- build-creature
-  "Containers for a creature's body. Returns the bits the frame loop moves."
+  "Containers for a creature's body. Every segment is a chain of piece
+  containers, so it can bend in the middle as well as at its bolts, and
+  every tail a chain of three. Returns the bits the frame loop moves:
+  each bendable container with its rest angle and how it sways."
   [c]
   (let [{:keys [segments cx cy]} (:body c)
         ^js root   (pixi/Container.)
         ^js offset (pixi/Container.)
-        joints     #js []]
+        joints     #js []
+        add-joint! (fn [^js holder base amp flex s phase]
+                     (set! (.-rotation holder) base)
+                     (.push joints #js {:c holder :base base :amp amp :flex flex
+                                        :phase (- (* 0.25 phase) (* 0.09 s))}))]
     (.set (.-position offset) (- cx) (- cy))
     (.addChild root offset)
-    (let [conts (reduce
-                 (fn [acc {:keys [parent joint] :as s}]
-                   (let [^js holder (pixi/Container.)
-                         ^js parent-c (if parent (nth acc parent) offset)
-                         base (if parent
-                                (+ (body/end-tangent (:curve (nth segments parent))) joint)
-                                joint)]
-                     (when parent
-                       (.set (.-position holder) (:len (nth segments parent)) 0))
-                     (set! (.-rotation holder) base)
-                     (.addChild holder (draw-segment s))
-                     (.addChild parent-c holder)
-                     (.push joints #js {:c holder :base base
-                                        :amp (* 0.35 (- 1 (:stiff s)))
-                                        :phase (+ (:phase s) (* 0.9 (:depth s)))})
-                     (conj acc holder)))
-                 [] segments)]
-      (.set (.-scale root) 0.2 0.2)
-      {:root root :joints joints :version (:body-version c) :conts conts})))
+    (reduce
+     (fn [done {:keys [parent joint stiff pieces end-rot tail width hue phase marks] :as seg}]
+       (let [colours  (seg-colours hue)
+             floppy   (- 1 stiff)
+             n        (count pieces)
+             ;; where along the body (from the head) the segment starts
+             s0       (if parent (:s-end (nth done parent)) 0.0)
+             ;; the dots, sorted into the pieces they fall on
+             nm       (count marks)
+             placed   (group-by first
+                                (map-indexed (fn [i kind]
+                                               (let [[k x y] (body/piece-point pieces (/ (+ i 1) (+ nm 1)))]
+                                                 [k kind x y]))
+                                             marks))
+             conts    (loop [k 0 prev nil s s0 acc []]
+                        (if (= k n)
+                          acc
+                          (let [{plen :len rot :rot} (nth pieces k)
+                                ^js h (pixi/Container.)]
+                            (if (zero? k)
+                              (let [{p-last :last p-end-rot :end-rot p-len :last-len} (when parent (nth done parent))]
+                                (if parent
+                                  (do (.set (.-position h) p-len 0)
+                                      (.addChild ^js p-last h)
+                                      (add-joint! h (+ p-end-rot joint rot)
+                                                  (+ 0.06 (* 0.3 floppy)) (+ 0.08 (* 0.25 floppy)) s phase))
+                                  (do (.addChild offset h)
+                                      ;; the head barely sways: the body bends behind it
+                                      (add-joint! h (+ joint rot) 0.04 0.0 s phase))))
+                              (do (.set (.-position h) (:len (nth pieces (dec k))) 0)
+                                  (.addChild ^js prev h)
+                                  (add-joint! h rot (+ 0.04 (* 0.22 floppy)) (+ 0.05 (* 0.18 floppy)) s phase)))
+                            (.addChild h (draw-piece seg (nth pieces k) k n
+                                                     (map rest (get placed k)) colours))
+                            (recur (inc k) h (+ s plen) (conj acc h)))))
+             ^js last (peek conts)
+             last-len (:len (peek pieces))
+             s-end    (+ s0 (reduce + (map :len pieces)))]
+         (when tail
+           (let [tl (/ tail tail-pieces)]
+             (loop [i 0 ^js host last x last-len base end-rot]
+               (when (< i tail-pieces)
+                 (let [^js h (pixi/Container.)]
+                   (.set (.-position h) x 0)
+                   (.addChild host h)
+                   (add-joint! h base (nth [0.2 0.3 0.42] i) 0.3 (+ s-end (* i tl)) phase)
+                   (.addChild h (draw-tail-piece i tl width colours))
+                   (recur (inc i) h tl 0.0))))))
+         (conj done {:last last :last-len last-len :end-rot end-rot :s-end s-end})))
+     [] segments)
+    (.set (.-scale root) 0.2 0.2)
+    {:root root :joints joints :version (:body-version c)
+     :motion #js {:clock 0 :bend 0 :t nil}}))
 
 (defn- sync-creatures!
   "Add, rebuild and remove creature drawings to match the world."
@@ -286,24 +359,53 @@
                      kept (:creatures w))]
     (swap! !pixi assoc :creatures all :synced w)))
 
-(defn- move-creatures! [w t {:keys [cx cy]}]
-  (let [{:keys [creatures]} @!pixi]
+(defn- move-creatures!
+  "Move every creature drawing to its creature, and bend its body.
+
+  Each container sways in a wave that runs from the head down the body,
+  faster when the creature swims hard, wider in a strong current and on
+  floppy segments. On top of that the whole body bends: away from the
+  side the water pushes on, and behind a turn, so tails trail the way
+  a turn came from. The bend is eased in, so bodies swing rather than
+  snap."
+  [w t {:keys [cx cy]}]
+  (let [{:keys [creatures]} @!pixi
+        f (:fluid w)]
     (doseq [c (:creatures w)]
-      (when-let [{:keys [^js root joints]} (get creatures (:id c))]
+      (when-let [{:keys [^js root joints ^js motion]} (get creatures (:id c))]
         (let [grow (min 1.0 (+ 0.25 (/ (:age c) 90)))
               ;; fade out at the end of life or when starving
               left (- (:max-age c) (:age c))
               fade (min 1.0 (/ left 120) (+ 0.35 (/ (:energy c) 4)))
-              glow (/ (:glow c) 9)]
+              glow (/ (:glow c) 9)
+              h    (:heading c)
+              sh   (js/Math.sin h) ch (js/Math.cos h)
+              [fu fv] (fluid/sample f (:x c) (:y c))
+              ;; sideways to the creature: the water, and its own drift
+              cross  (+ (* -1 sh fu) (* ch fv))
+              vcross (+ (* -1 sh (:vx c)) (* ch (:vy c)))
+              flow   (js/Math.hypot fu fv)
+              thrust (min 9 (or (get-in c [:fx :thrust]) 0))
+              last-t (.-t motion)
+              dt     (if last-t (max 0 (min 0.1 (- t last-t))) 0)
+              target (max -1.3 (min 1.3 (- (+ (* 2.2 cross) (* 0.4 vcross) (* 8 (:spin c))))))
+              bend   (+ (.-bend motion) (* (- target (.-bend motion)) (min 1 (* 2.5 dt))))
+              clock  (+ (.-clock motion) (* dt (+ 2.2 (* 0.4 thrust))))
+              swing  (+ 1 (* 0.06 thrust) (* 0.8 (min 1 (* 1.6 flow))))]
+          (set! (.-t motion) t)
+          (set! (.-bend motion) bend)
+          (set! (.-clock motion) clock)
           (.set (.-position root) (near cx (:x c) (:w w)) (near cy (:y c) (:h w)))
-          (set! (.-rotation root) (:heading c))
+          (set! (.-rotation root) h)
           (.set (.-scale root) grow grow)
           (set! (.-alpha root) (max 0.15 (* fade (+ 0.8 (* 0.2 glow)))))
           (dotimes [i (.-length joints)]
             (let [^js j (aget joints i)
                   ^js holder (.-c j)]
               (set! (.-rotation holder)
-                    (+ (.-base j) (* (.-amp j) (js/Math.sin (+ (* t 2.2) (.-phase j)))))))))))))
+                    (+ (.-base j)
+                       (* (.-amp j) swing (js/Math.sin (+ clock (.-phase j))))
+                       (* (.-flex j) bend))))))))))
 
 ;; ---------------------------------------------------------------------
 ;; Light and motes

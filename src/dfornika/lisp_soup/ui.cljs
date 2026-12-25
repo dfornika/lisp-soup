@@ -190,8 +190,9 @@
   [:div.help
    [:p "Every creature is a little Lisp program. Each list in its code is one
         segment of its body, joined to the next by a bolt. Metadata on a list "
-    [:code "^{:hue :len :curve :stiff :width}"]
-    " sets how that segment looks; the code decides what it does. Children
+    [:code "^{:hue :len :curve :stiff :width :head}"]
+    " sets how that segment looks (a :head of 0.5 or more grows a head at a
+    limb's end); the code decides what it does. Children
     copy their parent's code with small mistakes, and "
     [:code "(share)"] " passes a bit of metadata, a plasmid, to a neighbour."]
    [:p "Tap a creature to read its code."]
