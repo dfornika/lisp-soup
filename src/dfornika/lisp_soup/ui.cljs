@@ -1,14 +1,12 @@
 (ns dfornika.lisp-soup.ui
   "The page: the soup filling the screen, a few buttons over it, and a
-  panel that shows the code of the creature you tap."
+  panel with the sliders and the code of the cluster you tap."
   (:require [reagent.core :as r]
             [cljs.reader :as reader]
             [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.lang :as lang]
-            [dfornika.lisp-soup.palette :as palette]
             [dfornika.lisp-soup.render :as render]
-            [dfornika.lisp-soup.state :as state]
-            [dfornika.lisp-soup.world :as world]))
+            [dfornika.lisp-soup.state :as state]))
 
 ;; ---------------------------------------------------------------------
 ;; The soup
@@ -20,14 +18,11 @@
     [(- (.-clientX e) (.-left rect)) (- (.-clientY e) (.-top rect))]))
 
 (defn- tap!
-  "Select the creature (or, in chemistry, the cluster) under a tap, or
-  clear the selection."
+  "Pick the cluster under a tap, or clear the pick."
   [sx sy]
   (when-let [w (state/soup)]
     (when-let [{:keys [x y scale]} (render/screen->world w sx sy)]
-      (if (= :chem (:mode @state/app))
-        (state/pick-particle! (chem/pick w x y (/ 16 scale)))
-        (state/select! (:id (world/pick w x y (/ 22 scale))))))))
+      (state/pick-particle! (chem/pick w x y (/ 16 scale))))))
 
 (defn- pinch-shape [pts]
   (let [[[ax ay] [bx by]] (vals pts)]
@@ -35,7 +30,7 @@
      :mx (/ (+ ax bx) 2) :my (/ (+ ay by) 2)}))
 
 (defn- stage
-  "The canvas. A tap selects a creature; dragging pans; two fingers pinch
+  "The canvas. A tap picks a cluster; dragging pans; two fingers pinch
   to zoom (and pan with their midpoint); the mouse wheel zooms around the
   pointer."
   []
@@ -125,23 +120,10 @@
 
 (defn- speed-label [s] (if (< s 1) "½×" (str s "×")))
 
-(defn- set-mode! [mode]
-  (render/reset-view!)
-  (swap! state/app assoc :mode mode :zoomed? false :follow? false)
-  (state/refresh!))
-
 (defn- toolbar []
-  (let [{:keys [running? speed panel? selected picked follow? mode]} @state/app
-        chem? (= mode :chem)]
+  (let [{:keys [running? speed panel? picked follow?]} @state/app]
     [:div.toolbar
      [:span.title "lisp-soup"]
-     [:span.modes
-      [:button {:class (when chem? "on") :on-click #(set-mode! :chem)
-                :title "Particles of code that pull, push and bond"}
-       "Chemistry"]
-      [:button {:class (when-not chem? "on") :on-click #(set-mode! :creatures)
-                :title "Creatures that run their code, copy and evolve"}
-       "Creatures"]]
      [:button {:on-click #(swap! state/app update :running? not)
                :title (if running? "Pause" "Play")}
       (if running? "Pause" "Play")]
@@ -152,7 +134,7 @@
       (speed-label speed)]
      [:button {:on-click (fn []
                            (when-let [[w h] (render/canvas-size)]
-                             (render/reset-creatures!)
+                             (render/forget!)
                              (render/reset-view!)
                              (swap! state/app assoc :zoomed? false)
                              (state/new-soup! w h)))
@@ -160,8 +142,8 @@
       "New soup"]
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
-      (if chem? "Tune" "Code")]
-     (when (if chem? picked selected)
+      "Tune"]
+     (when picked
        [:button {:on-click #(swap! state/app update :follow? not)
                  :class (when follow? "on")
                  :title "Keep the selection in the middle of the view"}
@@ -183,64 +165,6 @@
 
 (defn- fmt [x digits]
   (.toFixed (js/Number. x) digits))
-
-(defn- swatch [hue]
-  [:span.swatch {:style {:background (palette/css (palette/hsl->rgb hue 0.62 0.52))}}])
-
-(defn- creature-view []
-  (let [show-parent? (r/atom false)]
-    (fn []
-      (when-let [{:keys [creature alive?]} @state/inspected]
-        (let [{:keys [id name lineage generation age energy nodes children plasmids
-                      bites bitten program parent-program hue]} creature]
-          [:div.creature
-           [:h3 [swatch hue] (str name " #" id)
-            (when-not alive? [:span.dead " (gone)"])]
-           [:div.facts
-            [:span "generation " generation]
-            [:span "line #" lineage]
-            [:span "age " (fmt (/ age 60) 0) " s"]
-            [:span "energy " (fmt energy 1)]
-            [:span nodes " nodes"]
-            [:span children " children"]
-            (when (pos? plasmids) [:span plasmids " plasmids in"])
-            (when (pos? bites) [:span bites " bites"])
-            (when (pos? bitten) [:span "bitten " bitten "×"])]
-           [code-view program]
-           (when parent-program
-             [:div
-              [:button.link {:on-click #(swap! show-parent? not)}
-               (if @show-parent? "Hide its parent's code" "Show its parent's code")]
-              (when @show-parent?
-                [:div.parent [code-view parent-program]])])])))))
-
-(defn- help []
-  [:div.help
-   [:p "Every creature is a little Lisp program. Each list in its code is one
-        segment of its body, joined to the next by a bolt. Metadata on a list "
-    [:code "^{:hue :len :curve :stiff :width :head}"]
-    " sets how that segment looks (a :head of 0.5 or more grows a head at a
-    limb's end); the code decides what it does. Children
-    copy their parent's code with small mistakes, and "
-    [:code "(share)"] " passes a bit of metadata, a plasmid, to a neighbour."]
-   [:p "Tap a creature to read its code."]
-   [:dl.ops
-    (for [op (sort-by (juxt #({:act 0 :sense 1 :control 2 :math 3} (lang/kind-of %)) str)
-                      lang/op-names)
-          :let [{:keys [kind doc]} (lang/ops op)]
-          :when doc]
-      ^{:key (str op)}
-      [:<> [:dt {:class (name kind)} (str op)] [:dd doc]])]])
-
-(defn- stats-line []
-  (when-let [{:keys [population generation births shares tick lineages]} @state/stats]
-    [:div.stats
-     [:span population " alive"]
-     [:span "gen " generation]
-     [:span births " born"]
-     [:span lineages " lines"]
-     [:span shares " plasmids passed"]
-     [:span (fmt (/ tick 60) 0) " s"]]))
 
 ;; ---------------------------------------------------------------------
 ;; The chemistry panel
@@ -326,19 +250,13 @@
      [:span (fmt (/ tick 60) 0) " s"]]))
 
 (defn- panel []
-  (let [chem? (= :chem (:mode @state/app))]
-    [:div.panel
-     [:div.panel-head
-      (if chem? [chem-stats-line] [stats-line])
-      [:button.close {:on-click #(swap! state/app assoc :panel? false)} "×"]]
-     (if chem?
-       [:div
-        [chem-tune]
-        (if (:picked @state/app) [chem-picked-view] [chem-help])]
-       (if (:selected @state/app)
-         [creature-view]
-         [help]))
-     [:div.seed "seed " (:seed @state/app)]]))
+  [:div.panel
+   [:div.panel-head
+    [chem-stats-line]
+    [:button.close {:on-click #(swap! state/app assoc :panel? false)} "×"]]
+   [chem-tune]
+   (if (:picked @state/app) [chem-picked-view] [chem-help])
+   [:div.seed "seed " (:seed @state/app)]])
 
 (defn app []
   [:div.layout {:class (when (:panel? @state/app) "with-panel")}
