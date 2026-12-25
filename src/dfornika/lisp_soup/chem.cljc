@@ -178,7 +178,8 @@
             :across     0.12     ; extra drag across a bond, on top of friction
             ;; copying: a cluster that runs `copy` builds a duplicate of
             ;; itself, part by part, from loose particles near it
-            :max-copy   24       ; clusters bigger than this don't copy
+            :max-copy   24       ; clusters with a cell bigger than this don't copy
+            :max-colony 72       ; nor clusters bigger than this, all their cells together
             :copy-cost  0.4      ; energy each part costs
             :grab       110      ; how far it reaches for a part
             :tug        0.15     ; how hard it draws the part in
@@ -855,7 +856,7 @@
                     (vswap! jobs dissoc c)))]
     ;; copies that have taken too long end with what they've got
     (doseq [[c j] @jobs]
-      (when (> (- tick (:start j)) (:lifetime C))
+      (when (> (- tick (:start j)) (max (:lifetime C) (* 150 (count (:plan j)))))
         (finish! c)))
     ;; a copy, once started, goes on by itself while the particle that
     ;; started it is still a copier
@@ -866,8 +867,17 @@
         ;; start a copy
         (when (and (not (get @jobs c)) (some #{c} copiers))
           (let [root (root-of* parent c)
-                size (count (members root))]
-            (when (and (<= 2 size (:max-copy C)) (>= (aget energy c) (* 2 cost)))
+                ms (members root)
+                size (count ms)
+                ;; the biggest cell in it (a colony's cells count apart)
+                cell-max (->> ms
+                              (map (fn [q] (loop [q (int q) k 0]
+                                             (let [p (aget parent q)]
+                                               (if (or (neg? p) (== (aget kind p) link-k) (> k 10000))
+                                                 q (recur p (inc k)))))))
+                              frequencies vals (reduce max 0))]
+            (when (and (<= 2 size (:max-colony C 72)) (<= cell-max (:max-copy C))
+                       (>= (aget energy c) (* 2 cost)))
               ;; (a plan that's lost all but its root isn't worth building)
               (let [program (program {:forms @forms :children @children} root)
                     l (if (pos? (aget lin root))
@@ -1503,7 +1513,13 @@
     ;; cluster strains: its bonds let go more often, and its particles
     ;; react more readily
     (let [R (:react rules)
-          ^doubles strain (let [sizes (cluster-sizes n parent)
+          ;; (by cell, so a colony of small cells isn't strained like
+          ;; one big clump)
+          ^doubles strain (let [cells (cell-roots n parent kind)
+                                 counts (int-array n)
+                                 _ (dotimes [i n] (let [c (aget cells i)] (aset counts c (inc (aget counts c)))))
+                                 sizes (int-array n)
+                                 _ (dotimes [i n] (aset sizes i (aget counts (aget cells i))))
                                  k (double (:unstable R))
                                  s0 (double (:strain R))
                                  a (double-array n)]
@@ -1524,16 +1540,19 @@
             events  (volatile! [])
             ripples (volatile! [])
             used    (volatile! #{})
+            ;; a reaction lets go of a particle's bonds, but not of
+            ;; tethers: a link holds its cells through a reaction
             unbond! (fn [q]
                       (let [p (aget parent q)]
-                        (when (>= p 0)
+                        (when (and (>= p 0) (not= (aget kind p) link-kind))
                           (aset parent q -1)
                           (vswap! children update p (fn [cs] (filterv #(not= q %) cs)))
                           (vswap! broken inc)))
-                      (doseq [c (nth @children q)]
-                        (aset parent (int c) -1)
-                        (vswap! broken inc))
-                      (vswap! children assoc q []))
+                      (when-not (== (aget kind q) link-kind)
+                        (doseq [c (nth @children q)]
+                          (aset parent (int c) -1)
+                          (vswap! broken inc))
+                        (vswap! children assoc q [])))
             ;; a particle whose new kind holds fewer children lets the rest go
             trim!   (fn [q]
                       (let [cs (nth @children q) v (valence (aget kind q))]
@@ -1575,7 +1594,7 @@
                           (* link-snap link-length)
                           ;; a floppy bond stretches further before it snaps
                           (* snap length (+ 1.0 (* 0.8 (- 1.0 st)))))]
-              (if (or (> d limit) (< (r) (* decay (if tether? link-decay 1.0) (aget strain j) (+ 1.0 (* 4.0 (aget heat j))))))
+              (if (or (> d limit) (< (r) (* decay (if tether? link-decay (aget strain j)) (+ 1.0 (* 4.0 (aget heat j))))))
                 (do (aset parent j -1)
                     (vswap! children update i (fn [cs] (filterv #(not= j %) cs)))
                     (vswap! broken inc))

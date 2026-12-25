@@ -458,14 +458,86 @@
 
 (def ^:private link-kind (.indexOf (clj->js (map str chem/kinds)) "link"))
 
+(def ^:private rope-segs 8)
+
+;; the ropes, by the particle at their far end: #js {:link :pts :prev},
+;; points in world units, kept near their link (unwrapped)
+(defonce ^:private !ropes (js/Map.))
+
+(defn- rope!
+  "The rope for the tether from link `i` at (ax, ay) to the cell at
+  (bx, by), both unwrapped, one step on: its middle points carried by
+  the water and swinging with their own momentum, held to a length a
+  little longer than the tether's rest length, so it sags when the cell
+  comes close and pulls straight when it's far. Returns its points."
+  [j i ax ay bx by rest fluid w h steps]
+  (let [n (inc rope-segs)
+        ^js old (.get !ropes j)
+        ^js rope (if (and old (== (.-link old) i))
+                   old
+                   (let [pts (js/Float64Array. (* 2 n))]
+                     (dotimes [k n]
+                       (let [t (/ k rope-segs)]
+                         (aset pts (* 2 k) (+ ax (* t (- bx ax))))
+                         (aset pts (inc (* 2 k)) (+ ay (* t (- by ay))))))
+                     (let [r #js {:link i :pts pts :prev (js/Float64Array. pts)}]
+                       (.set !ropes j r)
+                       r)))
+        ^js pts (.-pts rope) ^js prev (.-prev rope)
+        seg (/ (* 1.12 rest) rope-segs)]
+    ;; keep the middle near the link, the short way round
+    (doseq [k (range 1 rope-segs)]
+      (let [x (aget pts (* 2 k)) y (aget pts (inc (* 2 k)))
+            nx (+ ax (delta ax x w)) ny (+ ay (delta ay y h))]
+        (aset prev (* 2 k) (+ (aget prev (* 2 k)) (- nx x)))
+        (aset prev (inc (* 2 k)) (+ (aget prev (inc (* 2 k))) (- ny y)))
+        (aset pts (* 2 k) nx) (aset pts (inc (* 2 k)) ny)))
+    (when (pos? steps)
+      (doseq [k (range 1 rope-segs)]
+        (let [x (aget pts (* 2 k)) y (aget pts (inc (* 2 k)))
+              [u v] (fluid/sample fluid (wrap x w) (wrap y h))
+              vx (* 0.9 (- x (aget prev (* 2 k))))
+              vy (* 0.9 (- y (aget prev (inc (* 2 k)))))]
+          (aset prev (* 2 k) x) (aset prev (inc (* 2 k)) y)
+          (aset pts (* 2 k) (+ x vx (* 0.8 steps u)))
+          (aset pts (inc (* 2 k)) (+ y vy (* 0.8 steps v))))))
+    (aset pts 0 ax) (aset pts 1 ay)
+    (aset pts (* 2 rope-segs) bx) (aset pts (inc (* 2 rope-segs)) by)
+    ;; each segment back toward its length; the ends stay put
+    (dotimes [_ 3]
+      (dotimes [k rope-segs]
+        (let [a (* 2 k) b (* 2 (inc k))
+              dx (- (aget pts b) (aget pts a)) dy (- (aget pts (inc b)) (aget pts (inc a)))
+              d (max 1e-6 (js/Math.hypot dx dy))
+              f (/ (- d seg) d)
+              first? (zero? k) last? (== k (dec rope-segs))]
+          (when (> d seg)
+            (cond
+              first? (do (aset pts b (- (aget pts b) (* f dx))) (aset pts (inc b) (- (aget pts (inc b)) (* f dy))))
+              last? (do (aset pts a (+ (aget pts a) (* f dx))) (aset pts (inc a) (+ (aget pts (inc a)) (* f dy))))
+              :else (let [hf (* 0.5 f)]
+                      (aset pts a (+ (aget pts a) (* hf dx))) (aset pts (inc a) (+ (aget pts (inc a)) (* hf dy)))
+                      (aset pts b (- (aget pts b) (* hf dx))) (aset pts (inc b) (- (aget pts (inc b)) (* hf dy)))))))))
+    (aset pts 0 ax) (aset pts 1 ay)
+    (aset pts (* 2 rope-segs) bx) (aset pts (inc (* 2 rope-segs)) by)
+    pts))
+
 (defn- draw-colonies!
   "Colonies: the long soft tethers a link holds its cells on, always
   drawn, and a soft glow over every particle a link holds, one more for
   each link above it, the outer ones bigger and fainter, so cells inside
   colonies inside bigger colonies show as glows within glows."
-  [cw {:keys [cx cy scale]}]
+  [cw {:keys [cx cy scale]} steps ^ints cells]
   (let [{:keys [layers texture]} @!pixi
+        ;; cell sizes: only cells of two or more get the colony glow, so a
+        ;; link holding many single particles doesn't blaze white
+        csize (let [a (js/Int32Array. (:n cw))]
+                (dotimes [i (:n cw)] (let [c (aget cells i)] (aset a c (inc (aget a c)))))
+                a)
         ^js g (:tethers layers)
+        rest (get-in cw [:rules :links :length] 50)
+        fluid (:fluid cw)
+        seen (js/Set.)
         ^js layer (:colonies layers)
         {:keys [n w h ^ints kind ^ints parent ^ints lin]} cw
         ^doubles xs (:x cw) ^doubles ys (:y cw)
@@ -476,21 +548,34 @@
       (let [i (aget parent j)]
         (when (and (>= i 0) (== (aget kind i) link-kind))
           ;; a tether
-          ;; the child end is placed the short way round from the link,
-          ;; so a tether across the world's wrap-around edge isn't drawn
-          ;; right across the screen
-          (let [x1 (near cx (aget xs i) w) y1 (near cy (aget ys i) h)
-                x2 (+ x1 (delta (aget xs i) (aget xs j) w))
-                y2 (+ y1 (delta (aget ys i) (aget ys j) h))]
-            (-> g (.moveTo x1 y1) (.lineTo x2 y2)
-                (.stroke #js {:width (max (/ 1.0 scale) 1.1) :color (lineage-tint (aget lin j)) :alpha 0.38 :cap "round"}))))
+          ;; drawn as a rope; the child end is placed the short way round
+          ;; from the link, so a tether across the world's wrap-around
+          ;; edge isn't drawn right across the screen
+          (let [ax (aget xs i) ay (aget ys i)
+                pts (rope! j i ax ay (+ ax (delta ax (aget xs j) w)) (+ ay (delta ay (aget ys j) h))
+                           rest fluid w h steps)
+                ox (- (near cx ax w) ax) oy (- (near cy ay h) ay)
+                tint (lineage-tint (aget lin j))]
+            (.add seen j)
+            ;; a smooth curve through the rope's points
+            (let [trace! (fn []
+                           (.moveTo g (+ ox (aget pts 0)) (+ oy (aget pts 1)))
+                           (doseq [k (range 1 rope-segs)]
+                             (let [x (+ ox (aget pts (* 2 k))) y (+ oy (aget pts (inc (* 2 k))))
+                                   x2 (+ ox (aget pts (* 2 (inc k)))) y2 (+ oy (aget pts (inc (* 2 (inc k)))))]
+                               (.quadraticCurveTo g x y (/ (+ x x2) 2) (/ (+ y y2) 2))))
+                           (.lineTo g (+ ox (aget pts (* 2 rope-segs))) (+ oy (aget pts (inc (* 2 rope-segs))))))]
+              (trace!)
+              (.stroke g #js {:width 2.6 :color tint :alpha 0.12 :cap "round" :join "round"})
+              (trace!)
+              (.stroke g #js {:width (max (/ 0.8 scale) 0.9) :color tint :alpha 0.42 :cap "round" :join "round"}))))
         ;; how many links hold this particle, from the outermost in
         (let [depth (loop [q j d 0 k 0]
                       (let [p (aget parent q)]
                         (if (or (neg? p) (> k 64))
                           d
                           (recur p (if (== (aget kind p) link-kind) (inc d) d) (inc k)))))]
-          (dotimes [level depth]
+          (dotimes [level (if (>= (aget csize (aget cells j)) 2) depth 0)]
             (let [k @used
                   ^js s (or (aget kids k)
                             (let [^js s (pixi/Sprite. texture)]
@@ -503,12 +588,15 @@
               (set! (.-visible s) true)
               (.set (.-position s) (near cx (aget xs j) w) (near cy (aget ys j) h))
               (.set (.-scale s) sc sc)
-              (set! (.-alpha s) (+ 0.025 (* 0.015 (min 2 level))))
+              (set! (.-alpha s) (+ 0.018 (* 0.01 (min 2 level))))
               (set! (.-tint s) (lineage-tint (aget lin j))))))))
     (loop [k @used]
       (when (< k (.-length kids))
         (set! (.-visible ^js (aget kids k)) false)
-        (recur (inc k))))))
+        (recur (inc k))))
+    ;; forget the ropes of tethers that are gone
+    (doseq [k (es6-iterator-seq (.keys !ropes))]
+      (when-not (.has seen k) (.delete !ropes k)))))
 
 (defn- new-bites
   "Bites since the last frame drew."
@@ -685,7 +773,7 @@
               cells (chem/cell-roots (:n cw) (:parent cw) (:kind cw))
               divs  (dividing cw roots v)
               cells? (and membranes? (membrane/ready?))]
-          (draw-colonies! cw v)
+          (draw-colonies! cw v steps cells)
           (membrane/draw! cw v membranes? near cells divs)
           (doseq [[_ x y what] (new-bites cw)]
             (spawn-bite! x y what))
@@ -729,6 +817,7 @@
   []
   (swap! !pixi assoc :motes nil :area nil :seen nil :seen-div nil :seen-bite nil)
   (membrane/forget!)
+  (.clear !ropes)
   (doseq [k [:motes :dots :halos :sparks :colonies]]
     (when-let [^js layer (get-in @!pixi [:layers k])]
       (.removeChildren layer))))

@@ -75,8 +75,13 @@ where a link holds a cell cuts the tether instead.
 
 **Colonies.** A `link` particle holds whole cells on long soft tethers
 (rest length 50, against 11 for a bond). Each cell keeps its own
-membrane, the tethers are drawn as faint lines, a soft glow covers each
-colony, and energy seeps along tethers as along bonds. A link of links
+membrane, the tethers are drawn as ropes that sag when their cells come
+close and sway with the water, a soft glow covers each colony, and
+energy seeps along tethers as along bonds. Tethers are tougher than
+bonds: a reaction doesn't cut them, they let go by themselves a quarter
+as often, and strain is counted per cell, so a colony of small cells
+isn't strained like one big clump. The copying size limit counts per
+cell too (24), up to 72 particles in all, so colonies can copy. A link of links
 makes a colony of colonies, with a bigger, fainter glow round it. When
 a copy is done, its daughter sometimes stays tethered to its parent by
 a new link (a loose link near them, or a loose particle turned into
