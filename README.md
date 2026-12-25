@@ -62,16 +62,20 @@ bonds let go more often and its particles react more easily, so big
 clumps tend to blow apart. Each reaction throws out a few bright sparks,
 and **Sound** adds a soft crackle (off until you turn it on).
 
+**New forces** and **New reactions** on the toolbar swap in a fresh
+random force table or reaction table while the soup runs, which can
+shake a settled soup up nicely.
+
 **Tune** opens sliders for the table's strength, how far particles
 reach, how much a bond holds, the current, how readily things react and
-how unstable big clumps are, plus **New table** and **New reactions** for
+how unstable big clumps are, plus **New forces** and **New reactions** for
 fresh random ones, EDN editors for both, and a volume slider while the
 sound is on. All the rules are in
 [`chem.cljc`](src/dfornika/lisp_soup/chem.cljc).
 
 **Stir** changes what a touch does: drag to push the water along your
 finger (or the mouse), and tap to send out a ring that shoves the
-particles it passes. Pinch and the wheel still zoom. Tap **Stir** again
+particles it passes. **Stir strength** in Tune sets how hard. Pinch and the wheel still zoom. Tap **Stir** again
 to go back to picking and panning.
 
 **Glow** (on to start with) gives every particle a big faint halo in its

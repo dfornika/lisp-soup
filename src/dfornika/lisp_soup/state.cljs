@@ -21,6 +21,8 @@
                       ;; what a touch does: :select (tap picks, drag pans)
                       ;; or :stir (drag pushes the water, tap sends a ring)
                       :mode     :select
+                      ;; how hard a drag pushes the water and a tap's ring shoves
+                      :stir-strength 2.5
                       ;; how bonds are drawn: :lines, :faint or :hidden
                       :bonds    :lines
                       ;; a soft halo round every particle
@@ -91,7 +93,7 @@
 (defn poke!
   "Send a ring out from world (x, y)."
   [x y]
-  (swap! !chem chem/poke x y 0.9))
+  (swap! !chem chem/poke x y (* 0.9 (:stir-strength @app 1.0))))
 
 (defn pick-particle!
   "Pick the cluster of particle `i` (nil to clear), and follow it."

@@ -85,6 +85,10 @@ button.link {
 /* On a phone the panel is a sheet over the bottom of the soup, so the
    soup keeps the whole screen */
 @media (max-width: 760px) {
+  /* a smaller toolbar, so the buttons take two rows at most */
+  .toolbar { gap: 4px; right: 8px; }
+  .toolbar .title { display: none; }
+  .toolbar button { padding: 4px 8px; font-size: 13px; }
   .panel {
     position: fixed;
     left: 0; right: 0; bottom: 0;
