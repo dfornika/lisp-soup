@@ -73,6 +73,30 @@
     (.connect env out)
     (.start src at (* (js/Math.random) 0.45) (+ len 0.01))))
 
+(defonce !last-bang (atom 0))
+
+(defn- bang!
+  "A real cracker: a soft low thump, then a spatter of pops trailing off."
+  [^js ctx out noise at burst]
+  (let [b    (min 16.0 burst)
+        src  (.createBufferSource ctx)
+        filt (.createBiquadFilter ctx)
+        env  (.createGain ctx)
+        len  (+ 0.12 (* 0.02 b))]
+    (set! (.-buffer src) noise)
+    (set! (.-type filt) "lowpass")
+    (set! (.. filt -frequency -value) (+ 500 (* 80 (- 16 b))))
+    (.setValueAtTime (.-gain env) 0 at)
+    (.linearRampToValueAtTime (.-gain env) (min 0.9 (* 0.08 b)) (+ at 0.004))
+    (.exponentialRampToValueAtTime (.-gain env) 0.0001 (+ at len))
+    (.connect src filt)
+    (.connect filt env)
+    (.connect env out)
+    (.start src at (* (js/Math.random) 0.3) (+ len 0.02))
+    ;; the spatter
+    (dotimes [k (js/Math.round (+ 6 b))]
+      (click! ctx out noise (+ at 0.01 (* 0.5 (js/Math.pow (js/Math.random) 1.6))) (* 0.8 (js/Math.random) (min b 3))))))
+
 (defn crackle!
   "A pop for each reaction in `events` ([tick x y burst]), spread over
   the next few hundredths of a second, as many as the rate allows."
@@ -80,6 +104,10 @@
   (when-let [{:keys [^js ctx out noise]} @!audio]
     (when (and (seq events) (= "running" (.-state ctx)))
       (let [now (.-currentTime ctx)]
-        (doseq [[_ _ _ b] (take-last 12 events)]
-          (when (take-token! now)
-            (click! ctx out noise (+ now 0.01 (* 0.05 (js/Math.random))) b)))))))
+        (doseq [[_ _ _ b] (concat (filter #(>= (nth % 3) 4) events) (take-last 12 (remove #(>= (nth % 3) 4) events)))]
+          (if (and (>= b 4) (> (- now @!last-bang) 0.25))
+            ;; a cracker gets its own bang, a few a second at most
+            (do (reset! !last-bang now)
+                (bang! ctx out noise (+ now 0.01) b))
+            (when (take-token! now)
+              (click! ctx out noise (+ now 0.01 (* 0.05 (js/Math.random))) (min b 3)))))))))

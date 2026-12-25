@@ -177,7 +177,11 @@
             :cool       0.95     ; heat kept per tick
             :jostle     0.5      ; jostling per unit of heat
             :hot-rate   2.0      ; reactions this much likelier per unit of heat
-            :melt       1.5}     ; how much heat weakens a particle's pull (and it can't bond when hot)
+            :melt       1.5      ; how much heat weakens a particle's pull (and it can't bond when hot)
+            :tail       3.0      ; how wide reaction energies spread: lower, wider (a power law)
+            :crackers   0.001    ; chance a reaction is a real cracker
+            :cracker    10.0     ; how much bigger a cracker is
+            :crack      4.0}     ; a burst this big snaps the bonds close to it
    :light  {:patches    4        ; soft bright patches that drift about
             :base       0.05}    ; light everywhere else
    :water  {:current    1.0      ; slider: scales the background current
@@ -608,7 +612,20 @@
                 (let [[ma mb] makes
                       ka (or (kind-index ma) (aget kind i))
                       kb (or (kind-index mb) (aget kind j))
-                      burst (double (or burst 1.0))
+                      ;; how much energy this one gives: mostly about the
+                      ;; table's figure, now and then a lot more (a power
+                      ;; law, scaled so the average stays put), rarely a
+                      ;; real cracker, and more where it's already hot, so
+                      ;; cascades build
+                      tail (double (:tail R 3.0))
+                      spread (/ (Math/pow (- 1.0 (* 0.999 (r))) (/ -1.0 tail))
+                                (/ tail (- tail 1.0)))
+                      cracker? (< (r) (double (:crackers R 0.0)))
+                      burst (min 16.0
+                                 (* (double (or burst 1.0))
+                                    (min 4.0 spread)
+                                    (if cracker? (* (double (:cracker R 10.0)) (+ 0.7 (* 0.6 (r)))) 1.0)
+                                    (+ 1.0 (* 0.25 (min 4.0 (+ (aget heat i) (aget heat j)))))))
                       cx (aget x0 i) cy (aget y0 i)]
                   (when (not= ka (aget kind i))
                     (aset kind i (int ka))
@@ -620,8 +637,12 @@
                     (trim! j))
                   (when snap (unbond! i) (unbond! j))
                   (vswap! events conj [cx cy burst])
-                  ;; the burst: shove everything near outward, and heat it
-                  (let [reach (double (:reach R))
+                  ;; the burst: shove everything near outward, and heat it.
+                  ;; A big one reaches further (as far as the next grid
+                  ;; cell) and snaps the bonds close to it
+                  (let [reach (min (/ (double w) (double gx))
+                                   (* (double (:reach R)) (Math/sqrt (max 1.0 burst))))
+                        crack? (>= burst (double (:crack R 1e9)))
                         c (long (aget cells i))
                         ci (rem c gx) cj (quot c gx)]
                     (dotimes [dj 3]
@@ -639,14 +660,17 @@
                                         k (/ (* (:push R) burst fall) (max d 2.0))]
                                     (aset vx q (+ (aget vx q) (* k dx)))
                                     (aset vy q (+ (aget vy q) (* k dy)))
-                                    (aset heat q (+ (aget heat q) (* (:heat R) burst fall))))))
+                                    (aset heat q (+ (aget heat q) (* (:heat R) burst fall)))
+                                    (when (and crack? (< d (* 0.6 reach)))
+                                      (unbond! q)))))
                               (recur (long (aget nxt q)))))))))
                   ;; and a ring of shoves into the water: a ripple
-                  (dotimes [k 8]
-                    (let [a (* k (/ tau 8))
-                          ux (Math/cos a) uy (Math/sin a)
-                          rp (* (:ripple R) burst)]
-                      (vswap! ripples conj [(+ cx (* 10 ux)) (+ cy (* 10 uy)) (* rp ux) (* rp uy)])))))))))))
+                  (let [ring (* 10.0 (Math/sqrt (max 1.0 burst)))
+                        rp (* (double (:ripple R)) (Math/pow burst 0.8))]
+                    (dotimes [k 8]
+                      (let [a (* k (/ tau 8))
+                            ux (Math/cos a) uy (Math/sin a)]
+                        (vswap! ripples conj [(+ cx (* ring ux)) (+ cy (* ring uy)) (* rp ux) (* rp uy)]))))))))))))
 
 (defn step
   "The soup one tick later."
