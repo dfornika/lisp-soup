@@ -21,6 +21,15 @@ touch, if the one taking the other has room (`do` holds four, `if` and
 snap when pulled too far, and now and then let go by themselves. The
 water carries everything, so currents stretch and tear clusters.
 
+Bonds keep to angles, softly. Each particle's `:angle` metadata says how
+it likes to sit where it joins its parent, in 30-degree steps (180 is
+straight on), and a particle's children spread evenly around it in the
+order they sit, so clusters grow into chains, zigzags, curls, rings and
+branches instead of knots. Within a cluster the table only pulls weakly
+(`:kin`), so the bonds and angles hold its shape; the **Shape** slider
+sets how firmly. Copies can turn a particle's angle a step either way,
+so shapes evolve.
+
 Bonds nest, so every cluster reads as a program: a particle's bonded
 children are the lists inside its list. Tap a cluster to read its code.
 

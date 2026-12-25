@@ -180,3 +180,19 @@
       (is (empty? (:inputs dragged)))
       (is (> (aget (:x poked) 1) 331.0))
       (is (= 1 (count (:waves poked)))))))
+
+(deftest angles
+  (testing "a bond turns toward the angle in its particle's :angle"
+    (doseq [want [90 120 180 -90]]
+      (let [forms ['(when) '(do) (with-meta '(eat) {:angle want})]
+            w (-> (lone [[(forms 0) nil] [(forms 1) 0] [(forms 2) 1]])
+                  (assoc :bend (double-array (map chem/bend forms)))
+                  (assoc-in [:rules :reactions] [])
+                  ;; start them bent the wrong way, a little
+                  (assoc :x (double-array [300.0 311.0 316.0]) :y (double-array [300.0 300.0 309.0])))
+            w (chem/run w 400)
+            ang (fn [i] (Math/atan2 (- (aget (:y w) i) (aget (:y w) 1)) (- (aget (:x w) i) (aget (:x w) 1))))
+            d (* (/ 180.0 Math/PI) (- (ang 2) (ang 0)))
+            d (- d (* 360 (Math/floor (/ (+ d 180) 360))))]
+        (is (< (Math/abs (- (if (and (= want 180) (neg? d)) (+ d 360) d) want)) 20)
+            (str "wanted " want ", got " d))))))
