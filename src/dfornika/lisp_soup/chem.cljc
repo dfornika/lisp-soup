@@ -154,6 +154,8 @@
             :spring     0.06     ; how hard the stiffest bond pulls back to that
             :give       0.6      ; slider: springiness, 0 stiff to 1 soft, for every bond
             :damp       0.08     ; how much a bond calms stretching and squashing
+            :bend       0.03     ; slider: how hard bonds keep to their angles
+            :kin        0.1      ; how much the table still pulls within a cluster
             :snap       2.2      ; slider: stretched past this many lengths, it snaps
             :decay      0.0006}  ; chance a bond lets go by itself each tick
    :code   {:budget     12       ; steps a cluster runs each tick
@@ -261,15 +263,31 @@
   (let [v (:stiff (meta form))]
     (if (number? v) (max 0.0 (min 1.0 (double v))) (kind-stiffness (kind-of form)))))
 
-(defn- with-stiffness
-  "`form` with a `:stiff` in its metadata, if it hadn't one: its kind's
-  usual stiffness, give or take."
+(defn bend
+  "The angle, in radians, that this particle's form likes to make where
+  it joins its parent: from its `:angle` metadata in degrees (180 is
+  straight on), or straight on if it has none."
+  [form]
+  (let [a (:angle (meta form))]
+    (if (number? a) (* (double a) (/ Math/PI 180.0)) Math/PI)))
+
+(def ^:private start-angles
+  "The angles particles start with, in degrees, some likelier than
+  others: mostly straight on, often a turn, now and then a sharp one."
+  [180 180 180 150 -150 150 -150 120 -120 90 -90])
+
+(defn- with-shape
+  "`form` with a `:stiff` and an `:angle` in its metadata, if it hadn't
+  them: its kind's usual stiffness, give or take, and an angle in 30
+  degree steps."
   [form r]
-  (if (number? (:stiff (meta form)))
-    form
-    (let [v (+ (kind-stiffness (kind-of form)) (* 0.5 (- (r) 0.5)))]
-      (lang/make-list (seq form)
-                      (assoc (meta form) :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 v)))) 100.0))))))
+  (let [m (meta form)
+        m (if (number? (:stiff m))
+            m
+            (let [v (+ (kind-stiffness (kind-of form)) (* 0.5 (- (r) 0.5)))]
+              (assoc m :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 v)))) 100.0))))
+        m (if (number? (:angle m)) m (assoc m :angle (rng/pick r start-angles)))]
+    (lang/make-list (seq form) m)))
 
 (defn create
   "A new chemistry soup from `seed`, shaped like a screen `aspect`
@@ -314,7 +332,7 @@
                   {:form (rng/pick r form-pool) :parent nil
                    :x (* W (r)) :y (* H (r))})
          rs-stiff (rng/stream seed 107)
-         all    (mapv #(update % :form with-stiffness rs-stiff) (concat placed loose))
+         all    (mapv #(update % :form with-shape rs-stiff) (concat placed loose))
          xs (double-array (map #(wrap (:x %) W) all))
          ys (double-array (map #(wrap (:y %) H) all))
          parent (int-array (map #(or (:parent %) -1) all))
@@ -335,6 +353,7 @@
       :heading (double-array (map (fn [_] (* tau (r))) all))
       :forms (mapv :form all)
       :stiff (double-array (map #(stiffness (:form %)) all))
+      :bend (double-array (map #(bend (:form %)) all))
       :kind (int-array (map #(kind-of (:form %)) all))
       :parent parent
       :children children
@@ -533,6 +552,11 @@
         m (meta form)
         m (if (number? (:stiff m))
             (assoc m :stiff (/ (Math/round (* 100.0 (max 0.05 (min 1.0 (+ (:stiff m) (* drift (- (r) 0.5))))))) 100.0))
+            m)
+        ;; the angle moves a step of 30 degrees either way, now and then
+        m (if (and (number? (:angle m)) (< (r) drift))
+            (let [a (+ (long (:angle m)) (if (< (r) 0.5) 30 -30))]
+              (assoc m :angle (cond (> a 180) (- a 360) (<= a -180) (+ a 360) :else a)))
             m)]
     (lang/make-list items m)))
 
@@ -615,7 +639,7 @@
   copying state."
   [{:keys [r C tick copiers jobs ^ints parent children forms ^ints kind ^doubles energy
            ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^doubles stiff
-           ^ints lin ^ints gen ^ints born births next-birth next-lin touch2]
+           ^ints lin ^ints gen ^ints born births next-birth next-lin touch2 ^doubles bends]
     :as ctx}]
   (let [C C
         cost (double (:copy-cost C))
@@ -698,7 +722,8 @@
                         ;; a wrong one keeps its own (a mutation)
                         (when (== (aget kind q) k)
                           (vswap! forms assoc q form)
-                          (aset stiff q (double (stiffness form))))
+                          (aset stiff q (double (stiffness form)))
+                          (aset bends q (double (bend form))))
                         (aset lin q (int jl))
                         (aset gen q (int jg))
                         (aset born q -1)
@@ -721,6 +746,64 @@
     (let [b @births
           b (if (> (count b) 400) (into {} (drop (- (count b) 300) (sort-by key b))) b)]
       {:jobs @jobs :births b :next-birth @next-birth :next-lin @next-lin})))
+
+;; ---------------------------------------------------------------------
+;; Angles: bonds keep to their particles' angles
+
+(defn- wrap-angle [a]
+  (let [a (double a)]
+    (- a (* tau (Math/floor (/ (+ a Math/PI) tau))))))
+
+(defn- bend!
+  "Turn each particle's bonds toward the angles they like, softly.
+  Around a particle, its children are taken in the order they sit
+  around it, starting from the way back to its parent, and spread
+  evenly round the far side; each child's own angle (its `bend`, 180
+  degrees being straight on) turns its place in that spread. A root has
+  no parent, so its children spread round all of it from the first. Each
+  correction is a sideways push on the child, the opposite on the
+  particle the angle is measured from, and the balance on the joint, so
+  nothing drifts off by itself."
+  [{:keys [n ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy ^ints parent children
+           ^doubles bends k w h]}]
+  (let [k (double k) w (double w) h (double h) hw (/ w 2) hh (/ h 2)
+        dir (fn [i j]
+              (let [dx (- (aget x0 j) (aget x0 i))
+                    dx (if (> dx hw) (- dx w) (if (< dx (- hw)) (+ dx w) dx))
+                    dy (- (aget y0 j) (aget y0 i))
+                    dy (if (> dy hh) (- dy h) (if (< dy (- hh)) (+ dy h) dy))]
+                (Math/atan2 dy dx)))
+        push! (fn [q a f]
+                ;; a push of size f at right angles to direction a
+                (aset vx q (+ (aget vx q) (* f (- (Math/sin a)))))
+                (aset vy q (+ (aget vy q) (* f (Math/cos a)))))]
+    (when (pos? k)
+      (dotimes [p n]
+        (let [kids (nth children p)
+              m (count kids)
+              pp (aget parent p)]
+          (when (and (pos? m) (or (>= pp 0) (> m 1)))
+            (let [;; the way everything is measured from
+                  ref-q (if (>= pp 0) pp (first kids))
+                  ref (dir p ref-q)
+                  ;; the children in the order they sit around p
+                  around (sort-by second (map (fn [c] [c (mod (- (dir p c) ref) tau)]) kids))
+                  around (if (>= pp 0) around (rest around))
+                  slots (if (>= pp 0) (inc m) m)]
+              (doseq [[s [c _]] (map-indexed vector around)]
+                (let [c (int c)
+                      ;; its place in an even spread, turned by its own angle
+                      place (* tau (/ (double (if (>= pp 0) (inc s) (inc s))) slots))
+                      want (+ ref place (- (aget bends c) Math/PI))
+                      now  (dir p c)
+                      e    (wrap-angle (- want now))
+                      f    (* k e)
+                      g    (* -0.5 f)]
+                  (push! c now f)
+                  (push! ref-q ref g)
+                  ;; the joint takes the rest, so the pushes add up to nothing
+                  (aset vx p (- (aget vx p) (* f (- (Math/sin now))) (* g (- (Math/sin ref)))))
+                  (aset vy p (- (aget vy p) (* f (Math/cos now)) (* g (Math/cos ref)))))))))))))
 
 ;; ---------------------------------------------------------------------
 ;; Stirring: what a person does to the soup
@@ -773,6 +856,22 @@
   [world x y s]
   (update world :inputs (fnil conj []) [:poke x y s]))
 
+(defn- cluster-roots
+  "For each particle, the root of its cluster."
+  [n ^ints parent]
+  (let [root (int-array n -1)]
+    (dotimes [i n]
+      (when (neg? (aget root i))
+        (let [path (loop [q i path []]
+                     (let [p (aget parent q)]
+                       (if (or (neg? p) (>= (aget root q) 0))
+                         (conj path q)
+                         (recur p (conj path q)))))
+              top  (peek path)
+              r    (if (>= (aget root top) 0) (aget root top) top)]
+          (doseq [q path] (aset root (int q) (int r))))))
+    root))
+
 (defn- cluster-sizes
   "For each particle, how many particles its cluster has."
   [n ^ints parent]
@@ -812,11 +911,12 @@
            w h rmax2 r-min r-max span
            ^doubles m f nk touch2 fuse
            ^doubles vx ^doubles vy ^ints near-kinds ^ints rx offers touches
-           ^doubles heat melt]}]
+           ^doubles heat melt ^ints roots kin]}]
   (let [n (long n) gx (long gx) gy (long gy) nk (long nk)
         hw (double hw) hh (double hh) w (double w) h (double h)
         rmax2 (double rmax2) r-min (double r-min) r-max (double r-max) span (double span)
-        f (double f) touch2 (double touch2) fuse (double fuse) melt (double melt)]
+        f (double f) touch2 (double touch2) fuse (double fuse) melt (double melt)
+        kin (double kin)]
     (dotimes [i n]
       (let [xi (aget x0 i) yi (aget y0 i) ki (long (aget kind i))
             row (* nk ki)
@@ -849,6 +949,11 @@
                             (when (and (< r2 rmax2) (> r2 1e-9))
                               (let [r (Math/sqrt r2)
                                     a (aget m (+ (aget kind j) row))
+                                    ;; within a cluster, the bonds and their
+                                    ;; angles hold the shape, so the table
+                                    ;; pulls (and pushes) only weakly there
+                                    a0 a
+                                    a (if (== (aget roots i) (aget roots j)) (* a kin) a)
                                     a (if (pos? a) (* a pull) a)
                                     kern (if (< r r-min)
                                            (- (/ r r-min) 1.0)
@@ -863,7 +968,7 @@
                                   (vswap! touches conj [i j]))
                                 ;; touching, drawn together, and I have room:
                                 ;; offer to take j as my child
-                                (when (and room? (< r2 touch2) (> a fuse) (< (aget heat j) 1.0)
+                                (when (and room? (< r2 touch2) (> a0 fuse) (< (aget heat j) 1.0)
                                            (neg? (aget parent j)))
                                   (vswap! offers conj [i j]))))))
                         (recur (long (aget nxt j)))))))))))))))
@@ -1007,7 +1112,8 @@
                      :w w :h h :rmax2 rmax2 :r-min r-min :r-max r-max :span span
                      :m m :f f :nk nk :touch2 touch2 :fuse fuse
                      :vx vx :vy vy :near-kinds near-kinds :rx rx :offers offers :touches touches
-                     :heat (:heat world) :melt (get-in rules [:react :melt] 0.0)})
+                     :heat (:heat world) :melt (get-in rules [:react :melt] 0.0)
+                     :roots (cluster-roots n parent) :kin (get-in rules [:bonds :kin] 1.0)})
     ;; 2. bonds: springs, and bonds that are new or that snap. A big
     ;; cluster strains: its bonds let go more often, and its particles
     ;; react more readily
@@ -1083,6 +1189,10 @@
                   (aset vy j (- (aget vy j) (* k uy)))
                   (aset vx i (+ (aget vx i) (* k ux)))
                   (aset vy i (+ (aget vy i) (* k uy)))))))))
+      ;; angles
+      (bend! {:n n :x0 x0 :y0 y0 :vx vx :vy vy :parent parent :children @children
+              :bends (or (:bend world) (double-array n Math/PI))
+              :k (get-in rules [:bonds :bend] 0.0) :w w :h h})
       ;; 2b. reactions between touching particles
       (react! {:r r :R R :reactions reactions :kind kind :heat heat :strain strain
                :near-kinds near-kinds :rx rx :nk nk :used used :forms forms :events events
@@ -1117,6 +1227,7 @@
             ^ints gen (aclone ^ints (:gen world))
             ^ints born (aclone ^ints (:born world))
             ^doubles stiff-out (aclone stiff)
+            ^doubles bend-out (aclone ^doubles (or ^doubles (:bend world) ^doubles (double-array n Math/PI)))
             ctx     {:acts acts :forms @forms :children @children :parent parent
                      :xs x0 :ys y0 :vx vx :vy vy :energy energy :glow glow :heading heading
                      :swirls swirls :light light :senses senses :w w :h h :tick tick :C C
@@ -1137,7 +1248,7 @@
                  (copy! {:r r :C C :tick tick :copiers (sort @copiers) :jobs (:jobs world {})
                          :parent parent :children children :forms forms :kind kind
                          :energy energy :x0 x0 :y0 y0 :vx vx :vy vy :stiff stiff-out
-                         :lin lin :gen gen :born born :births (:births world {})
+                         :lin lin :gen gen :born born :births (:births world {}) :bends bend-out
                          :next-birth (:next-birth world 0) :next-lin (:next-lin world 1)
                          :touch2 touch2 :w w :h h :gx gx :gy gy :cells cells :heads heads :nxt nxt
                          :heat heat}))
@@ -1195,7 +1306,7 @@
                                       (into (keep (fn [[what x y fx fy]] (when (= what :push) [x y fx fy])))
                                             (:inputs world)))
                                   @swirls (:water rules))
-               :lin lin :gen gen :born born :stiff stiff-out
+               :lin lin :gen gen :born born :stiff stiff-out :bend bend-out
                :copies (+ (:copies world 0) (- (:next-birth @copying) (:next-birth world 0))))
          @copying))))))
 

@@ -58,7 +58,8 @@
    :stiff [0.0 1.0]
    :hue   [0.0 1.0]
    :width [2.0 14.0]
-   :head  [0.0 1.0]})   ; 0.5 or more: this list ends in a head
+   :head  [0.0 1.0]     ; 0.5 or more: this list ends in a head
+   :angle [-150.0 180.0]})  ; the bend, in degrees, where this list joins its parent
 
 (defn clamp [x lo hi] (max lo (min hi x)))
 

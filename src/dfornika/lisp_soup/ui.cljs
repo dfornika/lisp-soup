@@ -263,6 +263,7 @@
    [slider "Reach" [:forces :r-max] 20 120 1]
    [slider "Bond strength" [:bonds :snap] 1.2 6 0.1]
    [slider "Springiness" [:bonds :give] 0 1 0.05]
+   [slider "Shape" [:bonds :bend] 0 0.08 0.005]
    [slider "Current" [:water :current] 0 3 0.05]
    [slider "Reactions" [:react :rate] 0 3 0.05]
    [slider "Instability" [:react :unstable] 0 4 0.05]
@@ -306,6 +307,13 @@
     metadata (you'll see it in a cluster's code), so some bonds are stiff
     rods, drawn thick, and others floppy tethers, drawn thin, that
     stretch further before they snap."]
+   [:p "Bonds also keep to angles. Each particle's " [:code ":angle"] "
+    says how it likes to sit where it joins its parent, in steps of 30
+    degrees (180 is straight on), and a particle's children spread evenly
+    round it, so clusters grow into chains, zigzags, curls and branches
+    rather than knots. Within a cluster the table hardly pulls, so the
+    bonds and angles hold its shape. Shape sets how firmly the angles
+    hold; copies can change a particle's angle a step at a time."]
    [:p "Every cluster runs its program, and each action happens at the
     particle that holds it: " [:code "swim"] " pushes it toward the
     cluster's head and sets it waving, " [:code "turn"] " leans it, "
