@@ -291,6 +291,15 @@
                               (swap! state/app assoc :volume v)
                               (sound/set-volume! v)))}]
       [:span.value (fmt (:volume @state/app) 2)]])
+   (if-let [why (render/membranes-problem)]
+     [:div.note (str "Cells are unavailable here: " why ".")]
+     (when (render/membranes-available?)
+       [:div.note "Cells are drawn with WebGL 2. "
+        [:button.link {:on-click (fn []
+                                   (let [raw? (not (:cells-raw? @state/app))]
+                                     (swap! state/app assoc :cells-raw? raw? :membranes? true)
+                                     (render/show-cells-raw! raw?)))}
+         (if (:cells-raw? @state/app) "Back to outlines" "Show what they're made of")]]))
    [edn-editor :table "table" #(when-not (map? %) "That isn't a map.")]
    [edn-editor :reactions "reactions"
     #(when-not (and (vector? %) (every? (fn [r] (and (map? r) (= 2 (count (:when r))))) %))

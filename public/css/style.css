@@ -162,4 +162,5 @@ pre.code {
   border: 1px solid var(--line); border-radius: 8px; padding: 8px;
   font: 11.5px/1.45 ui-monospace, Menlo, Consolas, monospace;
 }
+.note { color: var(--muted); font-size: 12px; margin: 6px 0; }
 .table-editor .err { color: #ff9b8a; font-size: 12px; margin-top: 4px; }

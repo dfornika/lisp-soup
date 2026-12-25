@@ -24,7 +24,7 @@
                       ;; how hard a drag pushes the water and a tap's ring shoves
                       :stir-strength 2.5
                       ;; how bonds are drawn: :lines, :faint or :hidden
-                      :bonds    :lines
+                      :bonds    :hidden
                       ;; a soft halo round every particle
                       :glow?    true
                       ;; each cluster drawn as a cell with an opal rim
