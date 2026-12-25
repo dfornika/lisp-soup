@@ -18,9 +18,19 @@
     (reset! !debt (- owed steps))
     steps))
 
+(defn- follow!
+  "Keep the followed creature centred; stop following when it's gone."
+  [w ^js ticker]
+  (let [{:keys [follow? selected]} @state/app]
+    (when follow?
+      (if-let [c (and selected (world/creature w selected))]
+        (let [dt (/ (or (.-deltaMS ticker) 16) 1000)]
+          (render/follow! w (:x c) (:y c) (- 1 (js/Math.exp (* -6 dt)))))
+        (swap! state/app assoc :follow? false)))))
+
 (defn tick!
   "One animation frame: advance the soup, then draw it."
-  [_ticker]
+  [ticker]
   ;; the soup starts once the canvas has a size, shaped like it
   (when-not @state/!world
     (when-let [[w h] (render/canvas-size)]
@@ -30,6 +40,7 @@
     (when (pos? steps)
       (swap! state/!world #(world/run % steps)))
     (when-let [w @state/!world]
+      (follow! w ticker)
       (render/draw! w steps selected))
     (when (zero? (mod (swap! !frame inc) 15))
       (state/refresh!))))

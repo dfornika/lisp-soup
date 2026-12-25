@@ -66,6 +66,8 @@ motes show the flow.
 **Looking around.** Tap a creature to read its code. Drag to pan (the
 world wraps, so you can keep going), and pinch or use the mouse wheel to
 zoom in, up to 6×. **Fit** zooms back out to the whole soup.
+The view follows the creature you tap, keeping it in the middle across
+the wrap; dragging stops that, and **Follow** turns it back on.
 
 Each soup comes from a seed (in the URL, `?seed=42`), and the whole
 simulation is deterministic, so the same seed replays the same soup.

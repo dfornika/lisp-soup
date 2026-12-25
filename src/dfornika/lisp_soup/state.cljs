@@ -14,6 +14,8 @@
                       :speed    1
                       :panel?   false
                       :selected nil
+                      ;; the view keeps the selected creature centred
+                      :follow?  false
                       :seed     nil}))
 
 ;; refreshed a few times a second for the panel
@@ -49,7 +51,7 @@
   ([seed w h]
    (reset! !world (world/create seed (/ w h) (size-rules w h)))
    (reset! inspected nil)
-   (swap! app assoc :seed seed :selected nil)
+   (swap! app assoc :seed seed :selected nil :follow? false)
    (set-url-seed! seed)))
 
 (defn init!
@@ -60,8 +62,10 @@
            :panel? (> (.-innerWidth js/window) 900)
            :seed (or (url-seed) (js/Math.floor (* (js/Math.random) 1e9))))))
 
-(defn select! [id]
-  (swap! app assoc :selected id)
+(defn select!
+  "Select creature `id` (nil to clear) and follow it with the view."
+  [id]
+  (swap! app assoc :selected id :follow? (some? id))
   (if-let [c (and id (world/creature @!world id))]
     (do (reset! inspected {:creature c :alive? true})
         (swap! app assoc :panel? true))
