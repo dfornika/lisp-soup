@@ -37,7 +37,8 @@
     (let [dx (/ (- x px) scale) dy (/ (- y py) scale)
           dist (js/Math.hypot dx dy)
           k (js/Math.max 1 (js/Math.ceil (/ dist 20)))
-          gain 0.35 cap 3.0
+          k (:stir-strength @state/app 1.0)
+          gain (* 0.35 k) cap (* 3.0 k)
           clamp #(js/Math.max (- cap) (js/Math.min cap %))
           fx (clamp (/ (* gain dx) (js/Math.sqrt k)))
           fy (clamp (/ (* gain dy) (js/Math.sqrt k)))]
@@ -168,6 +169,10 @@
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
       "Tune"]
+     [:button {:on-click state/new-table! :title "A new random table of who pulls and pushes whom"}
+      "New forces"]
+     [:button {:on-click state/new-reactions! :title "A new random table of reactions"}
+      "New reactions"]
      [:button {:on-click #(swap! state/app update :mode {:select :stir :stir :select})
                :class (when (= :stir (:mode @state/app)) "on")
                :title "Stir: drag to push the water, tap to send out a ripple"}
@@ -263,9 +268,14 @@
    [slider "Instability" [:react :unstable] 0 4 0.05]
    [:div.row
     [:button {:on-click state/new-table! :title "A new random table of who pulls whom"}
-     "New table"]
+     "New forces"]
     [:button {:on-click state/new-reactions! :title "A new random table of reactions"}
      "New reactions"]]
+   [:label.slider
+    [:span.name "Stir strength"]
+    [:input {:type "range" :min 0.5 :max 8 :step 0.25 :value (:stir-strength @state/app)
+             :on-change #(swap! state/app assoc :stir-strength (js/parseFloat (.. % -target -value)))}]
+    [:span.value (fmt (:stir-strength @state/app) 2)]]
    (when (:sound? @state/app)
      [:label.slider
       [:span.name "Volume"]
