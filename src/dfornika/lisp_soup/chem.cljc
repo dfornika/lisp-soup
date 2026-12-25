@@ -722,6 +722,57 @@
           b (if (> (count b) 400) (into {} (drop (- (count b) 300) (sort-by key b))) b)]
       {:jobs @jobs :births b :next-birth @next-birth :next-lin @next-lin})))
 
+;; ---------------------------------------------------------------------
+;; Stirring: what a person does to the soup
+
+(def wave-speed
+  "How fast a tap's ring spreads, in world units a tick."
+  3.0)
+
+(def wave-life
+  "How many ticks a tap's ring lasts."
+  70)
+
+(defn wave-radius [{:keys [age]}] (* wave-speed age))
+
+(defn- push-waves!
+  "Every ring sent out by a tap shoves the particles at its edge
+  outward, weaker as it spreads. Returns the rings one tick older, and
+  any new ones from `inputs`."
+  [waves inputs n ^doubles x0 ^doubles y0 ^doubles vx ^doubles vy w h]
+  (let [w (double w) h (double h) hw (/ w 2) hh (/ h 2)]
+    (doseq [{:keys [x y s] :as wave} waves]
+      (let [x (double x) y (double y)
+            rad (wave-radius wave)
+            k (* (double s) (- 1.0 (/ (double (:age wave)) wave-life)))]
+        (dotimes [q n]
+          (let [dx (- (aget x0 q) x)
+                dx (if (> dx hw) (- dx w) (if (< dx (- hw)) (+ dx w) dx))
+                dy (- (aget y0 q) y)
+                dy (if (> dy hh) (- dy h) (if (< dy (- hh)) (+ dy h) dy))
+                d  (Math/sqrt (+ (* dx dx) (* dy dy)))
+                off (Math/abs (- d rad))]
+            (when (and (< off 10.0) (> d 1e-6))
+              (let [f (/ (* k (- 1.0 (/ off 10.0))) d)]
+                (aset vx q (+ (aget vx q) (* f dx)))
+                (aset vy q (+ (aget vy q) (* f dy)))))))))
+    (into (vec (keep (fn [wave] (let [a (inc (:age wave))] (when (< a wave-life) (assoc wave :age a))))
+                     waves))
+          (keep (fn [[what x y s]] (when (= what :poke) {:x x :y y :s s :age 0})) inputs))))
+
+(defn stir
+  "The soup with a push on its water at world point (x, y), by (fx, fy):
+  a finger dragging through it. Takes effect on the next tick."
+  [world x y fx fy]
+  (update world :inputs (fnil conj []) [:push x y fx fy]))
+
+(defn poke
+  "The soup with a tap at world point (x, y), of strength `s`: a ring
+  spreads out from it and shoves the particles it passes. Takes effect
+  on the next tick."
+  [world x y s]
+  (update world :inputs (fnil conj []) [:poke x y s]))
+
 (defn- cluster-sizes
   "For each particle, how many particles its cluster has."
   [n ^ints parent]
@@ -1090,6 +1141,10 @@
                          :next-birth (:next-birth world 0) :next-lin (:next-lin world 1)
                          :touch2 touch2 :w w :h h :gx gx :gy gy :cells cells :heads heads :nxt nxt
                          :heat heat}))
+        ;; 3c. a person's taps send rings through the soup
+        (vswap! copying assoc
+                :waves (push-waves! (:waves world []) (:inputs world) n x0 y0 vx vy w h)
+                :inputs [])
       ;; 4. move: friction, more drag across a bond than along it, a speed
       ;; limit, and the water carries them
       (let [^doubles xs (double-array n)
@@ -1135,7 +1190,11 @@
                :matrix m
                :formed (+ (:formed world) @formed)
                :broken (+ (:broken world) @broken)
-               :fluid (fluid/step fluid tick (into @pushes @ripples) @swirls (:water rules))
+               :fluid (fluid/step fluid tick
+                                  (-> @pushes (into @ripples)
+                                      (into (keep (fn [[what x y fx fy]] (when (= what :push) [x y fx fy])))
+                                            (:inputs world)))
+                                  @swirls (:water rules))
                :lin lin :gen gen :born born :stiff stiff-out
                :copies (+ (:copies world 0) (- (:next-birth @copying) (:next-birth world 0))))
          @copying))))))

@@ -169,3 +169,14 @@
     (testing "copying costs energy"
       (let [w (chem/run (assoc-in base [:rules :code :copy-cost] 50.0) 400)]
         (is (zero? (:copies w)))))))
+
+(deftest stirring
+  (testing "a drag pushes the water, and a tap's ring pushes particles away"
+    (let [w (-> (lone [['(eat) nil] ['(eat) nil]])
+                (assoc :x (double-array [300.0 330.0]) :y (double-array [300.0 300.0])))
+          dragged (chem/run (chem/stir w 330 300 2.0 0.0) 2)
+          poked (chem/run (chem/poke w 300 300 1.0) 20)]
+      (is (> (aget (:x dragged) 1) (+ 330.0 0.5)))
+      (is (empty? (:inputs dragged)))
+      (is (> (aget (:x poked) 1) 331.0))
+      (is (= 1 (count (:waves poked)))))))

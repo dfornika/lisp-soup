@@ -445,6 +445,12 @@
         (draw-light! cw)
         (move-motes! cw steps v)
         (draw-chem! cw v picked bonds)
+        ;; the rings sent out by taps, faint and fading
+        (let [^js ring (:ring layers) {:keys [cx cy]} v]
+          (doseq [{:keys [x y age] :as wave} (:waves cw)]
+            (let [k (- 1 (/ age chem/wave-life))]
+              (-> ring (.circle (near cx x (:w cw)) (near cy y (:h cw)) (chem/wave-radius wave))
+                  (.stroke #js {:width (/ 1.5 scale) :color 0xcfe6ff :alpha (* 0.35 k)})))))
         (let [fresh (new-events cw)]
           ;; a cascade of hundreds would be a white-out: show the last few
           (doseq [[_ x y b] (concat (filter #(>= (nth % 3) 4) fresh)
