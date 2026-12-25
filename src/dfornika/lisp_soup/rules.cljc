@@ -4,10 +4,10 @@
   (:require [dfornika.lisp-soup.mutate :as mutate]))
 
 (def default-rules
-  {:world    {:area        1300000  ; world units², shaped to the screen
+  {:world    {:area        2300000  ; world units², shaped to the screen
               :cell        40       ; water grid cell size
-              :population  28       ; creatures at the start
-              :max-pop     110      ; the reaper keeps the soup this size
+              :population  45       ; creatures at the start
+              :max-pop     160      ; the reaper keeps the soup this size
               :min-pop     6}       ; below this, a seed creature drifts in
    :run      {:budget      24}      ; steps per creature per tick
    :energy   {:start       12.0

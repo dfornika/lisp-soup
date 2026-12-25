@@ -178,21 +178,50 @@
 
 (defn- neighbours
   "For each creature (by position in the vector): how many are within
-  `radius`, and the nearest one's index."
-  [world cs radius]
-  (let [n (count cs)
-        xs (mapv :x cs) ys (mapv :y cs)]
+  `radius`, and the nearest one within `reach` (its index and distance;
+  nil and ##Inf when none is that close). Creatures are sorted into a
+  grid of `reach`-sized cells first, so each only looks at its own cell
+  and the eight around it."
+  [world cs radius reach]
+  (let [n  (count cs)
+        W  (double (:w world)) H (double (:h world))
+        hw (/ W 2) hh (/ H 2)
+        gx (max 1 (long (Math/floor (/ W reach))))
+        gy (max 1 (long (Math/floor (/ H reach))))
+        xs (double-array (map :x cs))
+        ys (double-array (map :y cs))
+        cx (fn [x] (mod (long (Math/floor (* gx (/ x W)))) gx))
+        cy (fn [y] (mod (long (Math/floor (* gy (/ y H)))) gy))
+        buckets (reduce (fn [b i] (update b (+ (cx (aget xs i)) (* gx (cy (aget ys i)))) conj i))
+                        (vec (repeat (* gx gy) [])) (range n))
+        r2 (* radius radius) reach2 (* reach reach)]
     (mapv (fn [i]
-            (loop [j 0 cnt 0 best nil bd ##Inf]
-              (if (= j n)
-                {:near cnt :nearest best :nearest-d bd}
-                (if (= i j)
-                  (recur (inc j) cnt best bd)
-                  (let [d (distance world (xs i) (ys i) (xs j) (ys j))]
-                    (recur (inc j)
-                           (if (< d radius) (inc cnt) cnt)
-                           (if (< d bd) j best)
-                           (min d bd)))))))
+            (let [x (aget xs i) y (aget ys i)
+                  ci (cx x) cj (cy y)
+                  cells (distinct (for [dj [-1 0 1] di [-1 0 1]]
+                                    (+ (mod (+ ci di) gx) (* gx (mod (+ cj dj) gy)))))]
+              (loop [cells cells cnt 0 best nil bd2 ##Inf]
+                (if-let [k (first cells)]
+                  (let [b (nth buckets k) m (count b)
+                        [cnt best bd2]
+                        (loop [q 0 cnt cnt best best bd2 bd2]
+                          (if (< q m)
+                            (let [j (nth b q)]
+                              (if (== i j)
+                                (recur (inc q) cnt best bd2)
+                                (let [dx (- (aget xs j) x)
+                                      dx (cond (> dx hw) (- dx W) (< dx (- hw)) (+ dx W) :else dx)
+                                      dy (- (aget ys j) y)
+                                      dy (cond (> dy hh) (- dy H) (< dy (- hh)) (+ dy H) :else dy)
+                                      d2 (+ (* dx dx) (* dy dy))
+                                      closer? (and (< d2 reach2) (< d2 bd2))]
+                                  (recur (inc q)
+                                         (if (< d2 r2) (inc cnt) cnt)
+                                         (if closer? j best)
+                                         (if closer? d2 bd2)))))
+                            [cnt best bd2]))]
+                    (recur (rest cells) cnt best bd2))
+                  {:near cnt :nearest best :nearest-d (Math/sqrt bd2)}))))
           (range n))))
 
 (defn- live
@@ -437,7 +466,9 @@
   (let [rs      (:rules world)
         cs      (:creatures world)
         patches (light-patches world)
-        nbrs    (neighbours world cs (get-in rs [:sense :near]))
+        nbrs    (neighbours world cs (get-in rs [:sense :near])
+                            (max (get-in rs [:sense :near]) (get-in rs [:share :range])
+                                 (get-in rs [:bite :range])))
         lived   (mapv #(live world patches %1 cs %2) nbrs cs)
         pushes  (keep :push lived)
         swirls  (keep :swirl lived)

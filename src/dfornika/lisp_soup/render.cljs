@@ -17,7 +17,7 @@
             [dfornika.lisp-soup.world :as world]))
 
 (def background-color 0x05050a)
-(def mote-count 320)
+(def mote-count 480)
 
 ;; {:app :layers {...} :texture :creatures {id {...}} :motes [...] :view {...}}
 (defonce !pixi (atom nil))
@@ -115,7 +115,7 @@
 ;; nothing needs drawing twice.
 
 (def min-zoom 1.0)
-(def max-zoom 6.0)
+(def max-zoom 10.0)
 
 ;; {:zoom :cx :cy}; a nil centre means the world's middle
 (defonce !view (atom {:zoom 1.0 :cx nil :cy nil}))
@@ -207,8 +207,6 @@
 (def ^:private mark-colours
   {:act 0xfff3c4 :sense 0xc8f7ff :control 0xe9d1ff :math 0xb8c0d8 :num 0x8088a8 :sym 0x8088a8})
 
-(def ^:private eye-dark 0x0c0e18)
-
 (defn- seg-colours [hue]
   {:col   (palette/hsl->rgb hue 0.62 0.52)
    :light (palette/hsl->rgb hue 0.85 0.78)
@@ -216,26 +214,21 @@
    :pale  (palette/hsl->rgb hue 0.7 0.66)})
 
 (defn- draw-head!
-  "A head: a bulb a little wider than its segment, with one or two eyes
-  looking along `dir` (1 for +x, -1 for -x), centred near (x, 0)."
-  [^js g x r dir eyes {:keys [col light pale]}]
-  (let [hx (+ x (* dir 0.3 r))
-        ex (+ x (* dir 0.75 r))]
+  "A head: a soft bulb a little wider than its segment, bulging along
+  `dir` (1 for +x, -1 for -x), centred near (x, 0)."
+  [^js g x r dir {:keys [col light pale]}]
+  (let [hx (+ x (* dir 0.3 r))]
     (-> g (.circle hx 0 (* 1.7 r)) (.fill #js {:color col :alpha 0.1}))
     (-> g (.ellipse hx 0 (* 1.12 r) (* 0.95 r)) (.fill #js {:color pale :alpha 0.96}))
     (-> g (.ellipse (- hx (* dir 0.12 r)) (* -0.25 r) (* 0.6 r) (* 0.4 r))
-        (.fill #js {:color light :alpha 0.5}))
-    (doseq [ey (if (= 1 eyes) [0] [(* -0.42 r) (* 0.42 r)])]
-      (let [er (* (if (= 1 eyes) 0.36 0.28) r)]
-        (-> g (.circle ex ey er) (.fill #js {:color 0xffffff :alpha 0.95}))
-        (-> g (.circle (+ ex (* dir 0.3 er)) ey (* 0.5 er)) (.fill #js {:color eye-dark :alpha 1}))))))
+        (.fill #js {:color light :alpha 0.5}))))
 
 (defn- draw-piece
   "One piece of a segment as a Graphics: a soft halo, the bar and a
   highlight along its curve, the dots for the atoms that fall on it, and
   on the first piece the bolt joining it to its parent (or the creature's
   head, for the root), on the last a head if the limb ends in one."
-  [{:keys [width parent head eyes depth] :as seg} {plen :len :keys [qx qy]} k n marks colours]
+  [{:keys [width parent head depth] :as seg} {plen :len :keys [qx qy]} k n marks colours]
   (let [^js g (pixi/Graphics.)
         {:keys [col light dark]} colours
         path  (fn [] (-> g (.moveTo 0 0) (.quadraticCurveTo qx qy plen 0)))]
@@ -252,9 +245,9 @@
           (-> g (.circle 0 0 r) (.stroke #js {:width (max 0.8 (* 0.12 width)) :color 0xd8dcef :alpha 0.75}))
           (-> g (.circle 0 0 (* 0.35 r)) (.fill #js {:color 0xd8dcef :alpha 0.8})))
         ;; the root's start is the front of the creature: its head
-        (draw-head! g 0 (max 3.2 (* 0.9 width)) -1 eyes colours)))
+        (draw-head! g 0 (max 3.2 (* 0.9 width)) -1 colours)))
     (when (and (= k (dec n)) (= head :end))
-      (draw-head! g plen (max 2.4 (* 0.75 width)) 1 eyes colours))
+      (draw-head! g plen (max 2.4 (* 0.75 width)) 1 colours))
     (set! (.-zIndex g) (- depth))
     g))
 
