@@ -19,11 +19,31 @@
     [(- (.-clientX e) (.-left rect)) (- (.-clientY e) (.-top rect))]))
 
 (defn- tap!
-  "Pick the cluster under a tap, or clear the pick."
+  "Pick the cluster under a tap, or clear the pick; when stirring, send
+  a ring out from it instead."
   [sx sy]
   (when-let [w (state/soup)]
     (when-let [{:keys [x y scale]} (render/screen->world w sx sy)]
-      (state/pick-particle! (chem/pick w x y (/ 16 scale))))))
+      (if (= :stir (:mode @state/app))
+        (state/poke! x y)
+        (state/pick-particle! (chem/pick w x y (/ 16 scale)))))))
+
+(defn- stir-drag!
+  "Push the water along a finger's move from (px, py) to (x, y) on
+  screen: a few pushes spaced along the way, each as strong as the
+  finger is fast, within reason."
+  [w px py x y]
+  (when-let [{x1 :x y1 :y scale :scale} (render/screen->world w x y)]
+    (let [dx (/ (- x px) scale) dy (/ (- y py) scale)
+          dist (js/Math.hypot dx dy)
+          k (js/Math.max 1 (js/Math.ceil (/ dist 20)))
+          gain 0.35 cap 3.0
+          clamp #(js/Math.max (- cap) (js/Math.min cap %))
+          fx (clamp (/ (* gain dx) (js/Math.sqrt k)))
+          fy (clamp (/ (* gain dy) (js/Math.sqrt k)))]
+      (dotimes [i k]
+        (let [t (/ (inc i) k)]
+          (state/stir! (- x1 (* (- 1 t) dx)) (- y1 (* (- 1 t) dy)) fx fy))))))
 
 (defn- pinch-shape [pts]
   (let [[[ax ay] [bx by]] (vals pts)]
@@ -31,7 +51,8 @@
      :mx (/ (+ ax bx) 2) :my (/ (+ ay by) 2)}))
 
 (defn- stage
-  "The canvas. A tap picks a cluster; dragging pans; two fingers pinch
+  "The canvas. A tap picks a cluster and dragging pans, or when stirring
+  a drag pushes the water and a tap sends out a ring; two fingers pinch
   to zoom (and pan with their midpoint); the mouse wheel zooms around the
   pointer."
   []
@@ -93,9 +114,12 @@
                         (when (or (:moved? @!g)
                                   (> (js/Math.hypot (- x sx) (- y sy)) 8))
                           (swap! !g assoc :moved? true)
-                          ;; dragging takes the view back from the follow
-                          (swap! state/app assoc :follow? false)
-                          (render/pan! w (- x px) (- y py)))))
+                          (if (= :stir (:mode @state/app))
+                            (stir-drag! w px py x y)
+                            (do
+                              ;; dragging takes the view back from the follow
+                              (swap! state/app assoc :follow? false)
+                              (render/pan! w (- x px) (- y py)))))))
                     (swap! state/app assoc :zoomed? (render/zoomed?)))))))
           :on-pointer-up
           (fn [^js e]
@@ -144,6 +168,10 @@
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
       "Tune"]
+     [:button {:on-click #(swap! state/app update :mode {:select :stir :stir :select})
+               :class (when (= :stir (:mode @state/app)) "on")
+               :title "Stir: drag to push the water, tap to send out a ripple"}
+      "Stir"]
      [:button {:on-click #(swap! state/app update :bonds {:lines :faint :faint :hidden :hidden :lines})
                :title "How the bonds between particles are drawn"}
       (case (:bonds @state/app) :faint "Bonds faint" :hidden "Bonds hidden" "Bonds")]

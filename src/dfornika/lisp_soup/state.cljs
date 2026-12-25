@@ -18,6 +18,9 @@
                       ;; the view keeps the picked cluster centred
                       :follow?  false
                       ;; the crackle of reactions, off until asked for
+                      ;; what a touch does: :select (tap picks, drag pans)
+                      ;; or :stir (drag pushes the water, tap sends a ring)
+                      :mode     :select
                       ;; how bonds are drawn: :lines, :faint or :hidden
                       :bonds    :lines
                       :sound?   false
@@ -77,6 +80,16 @@
   "A fresh random reaction table."
   []
   (set-chem-rule! [:reactions] (chem/random-reactions (rng/stream (js/Math.floor (* (js/Math.random) 1e9))))))
+
+(defn stir!
+  "Push the water at world (x, y) by (fx, fy)."
+  [x y fx fy]
+  (swap! !chem chem/stir x y fx fy))
+
+(defn poke!
+  "Send a ring out from world (x, y)."
+  [x y]
+  (swap! !chem chem/poke x y 0.9))
 
 (defn pick-particle!
   "Pick the cluster of particle `i` (nil to clear), and follow it."

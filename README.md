@@ -69,6 +69,11 @@ fresh random ones, EDN editors for both, and a volume slider while the
 sound is on. All the rules are in
 [`chem.cljc`](src/dfornika/lisp_soup/chem.cljc).
 
+**Stir** changes what a touch does: drag to push the water along your
+finger (or the mouse), and tap to send out a ring that shoves the
+particles it passes. Pinch and the wheel still zoom. Tap **Stir** again
+to go back to picking and panning.
+
 **Bonds** cycles how bonds are drawn: lines, faint, or hidden (they still
 hold; a tapped cluster shows its own bonds either way).
 **Looking around.** Drag to pan (the soup wraps, so you can keep going),
