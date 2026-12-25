@@ -357,12 +357,15 @@
         parting (filter (fn [[t]] (< (- tick t) pinch-life)) (:divisions cw))]
     (when (or (seq growing) (seq parting))
       (let [sx (js/Float64Array. n) sy (js/Float64Array. n) k (js/Int32Array. n)]
+        ;; each cluster's middle, from its root the short way round, so
+        ;; one lying across the wrap-around edge isn't split in two
         (dotimes [i n]
           (let [r (aget roots i)]
-            (aset sx r (+ (aget sx r) (near cx (aget xs i) w)))
-            (aset sy r (+ (aget sy r) (near cy (aget ys i) h)))
+            (aset sx r (+ (aget sx r) (delta (aget xs r) (aget xs i) w)))
+            (aset sy r (+ (aget sy r) (delta (aget ys r) (aget ys i) h)))
             (aset k r (inc (aget k r)))))
-        (let [mid (fn [r] [(/ (aget sx r) (aget k r)) (/ (aget sy r) (aget k r))])
+        (let [mid (fn [r] [(+ (near cx (aget xs r) w) (/ (aget sx r) (aget k r)))
+                           (+ (near cy (aget ys r) h) (/ (aget sy r) (aget k r)))])
               one (fn [c ch prog pinch l]
                     (let [a (aget roots c) b (aget roots ch)]
                       (when (not= a b)
@@ -404,13 +407,15 @@
       (dotimes [i n]
         (let [r (aget roots i)]
           (when (contains? lit (aget born r))
-            (aset sx r (+ (aget sx r) (near cx (aget xs i) w)))
-            (aset sy r (+ (aget sy r) (near cy (aget ys i) h)))
+            (aset sx r (+ (aget sx r) (delta (aget xs r) (aget xs i) w)))
+            (aset sy r (+ (aget sy r) (delta (aget ys r) (aget ys i) h)))
             (aset k r (inc (aget k r))))))
       (dotimes [r n]
         (let [m (aget k r)]
           (when (>= m 2)
-            (-> ring (.circle (/ (aget sx r) m) (/ (aget sy r) m) (+ 12 (* 6 (js/Math.sqrt m))))
+            (-> ring (.circle (+ (near cx (aget xs r) w) (/ (aget sx r) m))
+                              (+ (near cy (aget ys r) h) (/ (aget sy r) m))
+                              (+ 12 (* 6 (js/Math.sqrt m))))
                 (.stroke #js {:width (/ 1.6 scale) :color 0xffffff :alpha 0.7}))))))))
 
 (defn- new-divisions
@@ -471,8 +476,12 @@
       (let [i (aget parent j)]
         (when (and (>= i 0) (== (aget kind i) link-kind))
           ;; a tether
+          ;; the child end is placed the short way round from the link,
+          ;; so a tether across the world's wrap-around edge isn't drawn
+          ;; right across the screen
           (let [x1 (near cx (aget xs i) w) y1 (near cy (aget ys i) h)
-                x2 (near cx (aget xs j) w) y2 (near cy (aget ys j) h)]
+                x2 (+ x1 (delta (aget xs i) (aget xs j) w))
+                y2 (+ y1 (delta (aget ys i) (aget ys j) h))]
             (-> g (.moveTo x1 y1) (.lineTo x2 y2)
                 (.stroke #js {:width (max (/ 1.0 scale) 1.1) :color (lineage-tint (aget lin j)) :alpha 0.38 :cap "round"}))))
         ;; how many links hold this particle, from the outermost in
