@@ -240,7 +240,7 @@
 ;; slow down and fade. They live in world units, like the particles, and
 ;; are only drawing: the soup doesn't know about them.
 
-(def ^:private max-sparks 700)
+(def ^:private max-sparks 900)
 (def ^:private spark-tints [0xffffff 0xfff3c4 0xffd27a 0xffb36b 0xcfe6ff])
 
 (defn- spark-sprite! [^js layer texture]
@@ -259,22 +259,34 @@
   [x y burst]
   (let [{:keys [layers texture]} @!pixi
         ^js layer (:sparks layers)
-        b (max 0.3 (min 3.0 burst))]
+        b (max 0.3 (min 16.0 burst))
+        big? (>= b 4)]
     ;; the flash: one big soft glow that's gone in a blink
     (when-let [^js s (spark-sprite! layer texture)]
       (set! (.-visible s) true)
       (set! (.-tint s) 0xfff6dc)
-      (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0 :max (+ 7 (* 3 b))
-                             :size (* 0.55 (+ 0.6 b)) :flash true}))
-    (dotimes [_ (+ 3 (js/Math.round (* 4 b (js/Math.random))) (js/Math.round (* 2 b)))]
+      (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0
+                             :max (+ 7 (* 3 (js/Math.min b 3)) (if big? (* 2 b) 0))
+                             :size (* 0.55 (+ 0.6 (js/Math.min b 3)) (if big? (js/Math.sqrt (/ b 3)) 1))
+                             :flash true}))
+    ;; a cracker also leaves a slow white-hot core
+    (when big?
+      (when-let [^js s (spark-sprite! layer texture)]
+        (set! (.-visible s) true)
+        (set! (.-tint s) 0xffffff)
+        (set! (.-spark s) #js {:x x :y y :vx 0 :vy 0 :life 0 :max (+ 20 (* 3 b))
+                               :size (* 0.35 (js/Math.sqrt b)) :flash true})))
+    (dotimes [_ (js/Math.min 120 (+ 3 (js/Math.round (* 4 b (js/Math.random))) (js/Math.round (* 2 b))
+                                   (if big? (js/Math.round (* 4 b)) 0)))]
       (when-let [^js s (spark-sprite! layer texture)]
         (let [a  (* 2 js/Math.PI (js/Math.random))
-              sp (* (+ 0.8 (* 2.2 (js/Math.random))) (+ 0.7 (* 0.4 b)))]
+              sp (* (+ 0.8 (* 2.2 (js/Math.random))) (+ 0.7 (* 0.4 (js/Math.min b 3)))
+                    (if big? (js/Math.sqrt (/ b 3)) 1))]
           (set! (.-visible s) true)
           (set! (.-tint s) (nth spark-tints (js/Math.floor (* (count spark-tints) (js/Math.random)))))
           (set! (.-spark s) #js {:x x :y y
                                  :vx (* sp (js/Math.cos a)) :vy (* sp (js/Math.sin a))
-                                 :life 0 :max (+ 14 (* 26 (js/Math.random)))
+                                 :life 0 :max (* (+ 14 (* 26 (js/Math.random))) (if big? 1.6 1))
                                  :size (+ 0.05 (* 0.05 (js/Math.random))) :flash false}))))))
 
 (defn- move-sparks!
@@ -421,7 +433,8 @@
         (draw-chem! cw v picked)
         (let [fresh (new-events cw)]
           ;; a cascade of hundreds would be a white-out: show the last few
-          (doseq [[_ x y b] (take-last 40 fresh)]
+          (doseq [[_ x y b] (concat (filter #(>= (nth % 3) 4) fresh)
+                                    (take-last 40 (remove #(>= (nth % 3) 4) fresh)))]
             (spawn-sparks! x y b))
           (move-sparks! cw frames v)
           fresh)))))

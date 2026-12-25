@@ -40,7 +40,10 @@ of another (sometimes only with a third kind close by), they can change
 kind, let go of their bonds, and release a burst that shoves everything
 near apart, ripples the water and heats the neighbourhood. Hot particles
 jostle, pull less, can't bond, and react more readily, so one burst can
-set off others. The bigger a cluster grows the more strained it is: its
+set off others. Most reactions are small, a few are a good deal bigger
+(their energies follow a power law), and now and then one is a real
+cracker that flashes, sprays sparks wide, snaps every bond near it and
+bangs. The bigger a cluster grows the more strained it is: its
 bonds let go more often and its particles react more easily, so big
 clumps tend to blow apart. Each reaction throws out a few bright sparks,
 and **Sound** adds a soft crackle (off until you turn it on).
