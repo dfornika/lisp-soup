@@ -43,7 +43,7 @@
     (when-let [w @state/!chem]
       (follow! w ticker)
       (let [frames (/ (or (.-deltaMS ticker) 16.7) 16.7)
-            fresh  (render/draw! w steps picked frames bonds glow? membranes?)]
+            fresh  (render/draw! w steps picked frames bonds glow? membranes? @state/!highlight)]
         (when sound? (sound/crackle! fresh))))
     (when (zero? (mod (swap! !frame inc) 15))
       (state/refresh!))))

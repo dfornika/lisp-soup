@@ -164,3 +164,30 @@ pre.code {
 }
 .note { color: var(--muted); font-size: 12px; margin: 6px 0; }
 .table-editor .err { color: #ff9b8a; font-size: 12px; margin-top: 4px; }
+
+/* The family tree: a floating card over the bottom of the soup */
+.tree-widget {
+  position: absolute;
+  left: 8px;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(520px, calc(100% - 16px));
+  height: 280px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(13, 14, 24, 0.9);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px 10px 6px;
+}
+.tree-head { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.tree-head .name { font-weight: 600; }
+.tree-head .facts { flex: 1; margin: 0; }
+.tree-box { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+canvas.tree { width: 100%; display: block; cursor: pointer; }
+.tree-foot { color: var(--muted); font-size: 11.5px; min-height: 1.4em; }
+@media (max-width: 760px) {
+  .tree-widget { height: 34%; }
+  /* above the panel's sheet when that's open */
+  .with-panel .tree-widget { bottom: calc(46% + 8px); height: 26%; }
+}

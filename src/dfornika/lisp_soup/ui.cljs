@@ -173,6 +173,12 @@
       "New forces"]
      [:button {:on-click state/new-reactions! :title "A new random table of reactions"}
       "New reactions"]
+     [:button {:on-click (fn []
+                           (swap! state/app update :tree? not)
+                           (when-not (:tree? @state/app) (state/pick-birth! nil)))
+               :class (when (:tree? @state/app) "on")
+               :title "The family tree of every cell that's copied"}
+      "Tree"]
      [:button {:on-click #(swap! state/app update :mode {:select :stir :stir :select})
                :class (when (= :stir (:mode @state/app)) "on")
                :title "Stir: drag to push the water, tap to send out a ripple"}
@@ -205,6 +211,174 @@
        [:button {:on-click (fn [] (render/reset-view!) (swap! state/app assoc :zoomed? false))
                  :title "Zoom back out to the whole soup"}
         "Fit"])]))
+
+;; ---------------------------------------------------------------------
+;; The family tree
+
+(defn- lineage-css
+  "A lineage's colour, as the cells are drawn in it, at alpha `a`."
+  [l a]
+  (str "hsla(" (js/Math.round (* 360 (mod (* 0.618034 l) 1.0))) ",60%,64%," a ")"))
+
+(def ^:private tree-pad {:left 8 :right 14 :top 8 :bottom 20})
+
+(defn- tree-scales
+  "Functions from tick to x and row to y on a canvas `w` by `h`."
+  [{:keys [rows t0 t1]} w h]
+  (let [{:keys [left right top bottom]} tree-pad]
+    [(fn [t] (+ left (* (- w left right) (/ (- t t0) (max 1 (- t1 t0))))))
+     (fn [y] (+ top (* (- h top bottom) (if (> rows 1) (/ y (dec rows)) 0.5))))]))
+
+(defn- life-end
+  "Where a birth's line ends: now if it's living, else when it was last
+  seen gone (or its birth, if it never was)."
+  [{:keys [t1 births]} {:keys [id live? x]}]
+  (if live? t1 (or (:died (get births id)) x)))
+
+(defn- draw-tree!
+  [^js canvas {:keys [nodes rows t0 t1 births fade] :as snap} highlight own]
+  (let [dpr (or js/window.devicePixelRatio 1)
+        ^js box (.-parentNode canvas)
+        w (.-clientWidth box)
+        ;; at least three pixels a row: a big tree scrolls
+        h (max (.-clientHeight box) (+ 28 (* 3 rows)))]
+    (set! (.. canvas -style -height) (str h "px"))
+    (when (and (pos? w) (pos? h))
+      (set! (.-width canvas) (js/Math.round (* dpr w)))
+      (set! (.-height canvas) (js/Math.round (* dpr h)))
+      (let [^js g (.getContext canvas "2d")
+            [sx sy] (tree-scales snap w h)
+            row-h (/ (- h (:top tree-pad) (:bottom tree-pad)) (max 1 rows))
+            lw (max 0.6 (min 2.2 (* 0.7 row-h)))]
+        (.setTransform g dpr 0 0 dpr 0 0)
+        (.clearRect g 0 0 w h)
+        (set! (.-lineCap g) "round")
+        ;; faded first, so the living lines are drawn over them
+        (doseq [{:keys [id x y lin parent below?] :as node}
+                (sort-by (fn [n] [(boolean (contains? highlight (:id n))) (:below? n)]) (vals nodes))]
+          (let [lit? (contains? highlight id)
+                died (:died (get births id))
+                a (cond lit? 1
+                        below? 0.95
+                        :else (max 0.12 (* 0.7 (- 1 (/ (- t1 (or died t1)) (max 1 fade))))))
+                yy (sy y)]
+            (set! (.-strokeStyle g) (if lit? "rgba(255,255,255,0.95)" (lineage-css lin a)))
+            (set! (.-lineWidth g) (if lit? (+ lw 0.6) lw))
+            (.beginPath g)
+            (if-let [p (get nodes parent)]
+              (do (.moveTo g (sx x) (sy (:y p))) (.lineTo g (sx x) yy))
+              (.moveTo g (sx x) yy))
+            (.lineTo g (sx (life-end snap node)) yy)
+            (.stroke g)))
+        ;; living tips, and a ring on the cluster picked in the soup
+        (doseq [{:keys [id y lin live?]} (vals nodes)
+                :when live?]
+          (set! (.-fillStyle g) (if (contains? highlight id) "#fff" (lineage-css lin 1)))
+          (.beginPath g)
+          (.arc g (sx t1) (sy y) (max 1.4 (min 3 (* 0.9 row-h))) 0 (* 2 js/Math.PI))
+          (.fill g))
+        (when-let [{:keys [x y] :as n} (get nodes own)]
+          (set! (.-strokeStyle g) "#fff")
+          (set! (.-lineWidth g) 1.2)
+          (.beginPath g)
+          (.arc g (sx (life-end snap n)) (sy y) 5 0 (* 2 js/Math.PI))
+          (.stroke g))
+        ;; the time axis
+        (set! (.-fillStyle g) "#6d7290")
+        (set! (.-font g) "10.5px ui-sans-serif, system-ui, sans-serif")
+        (set! (.-textAlign g) "left")
+        (.fillText g (str (js/Math.round (/ t0 60)) " s") (:left tree-pad) (- h 6))
+        (set! (.-textAlign g) "right")
+        (.fillText g "now" (- w (:right tree-pad)) (- h 6))))))
+
+(defn- tree-hit
+  "The birth whose line passes near (px, py) on the canvas, if any."
+  [{:keys [nodes] :as snap} w h px py]
+  (let [[sx sy] (tree-scales snap w h)]
+    (->> (vals nodes)
+         (keep (fn [n]
+                 (let [x0 (sx (:x n)) x1 (sx (life-end snap n)) dy (js/Math.abs (- py (sy (:y n))))]
+                   (when (and (< dy 9) (<= (- x0 8) px (+ x1 8)))
+                     [dy (:id n)]))))
+         (sort)
+         first
+         second)))
+
+(defn- download! [name text]
+  (let [url (js/URL.createObjectURL (js/Blob. #js [text] #js {:type "text/plain"}))
+        ^js a (js/document.createElement "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) name)
+    (js/document.body.appendChild a)
+    (.click a)
+    (.remove a)
+    (js/setTimeout #(js/URL.revokeObjectURL url) 1000)))
+
+(defn- tree-widget
+  "A floating panel with the soup's family tree: time runs left to right,
+  each line is one cell from its birth to now (or to when it was last
+  seen), and copies branch off their parents' lines. Tap a line to light
+  up that cell's family in the soup."
+  []
+  (let [!canvas (atom nil)
+        !copied (r/atom false)
+        redraw! (fn []
+                  (when-let [c @!canvas]
+                    (when-let [snap @state/tree-snap]
+                      (draw-tree! c snap @state/!highlight (:birth @state/chem-picked)))))]
+    (r/create-class
+     {:display-name "tree-widget"
+      :component-did-mount (fn [] (state/refresh!) (redraw!))
+      :component-did-update (fn [] (redraw!))
+      :reagent-render
+      (fn []
+        (let [{:keys [nodes rows]} @state/tree-snap
+              _ (:tree-pick @state/app)
+              _ @state/chem-picked
+              living (count (filter :live? (vals nodes)))
+              pick (:tree-pick @state/app)]
+          [:div.tree-widget
+           [:div.tree-head
+            [:span.name "Family tree"]
+            [:span.facts (str living " living, " (count nodes) " in the tree")]
+            [:button.link {:title "Download the tree as Newick (branch lengths in ticks, 60 a second)"
+                           :on-click (fn []
+                                       (when-let [nw (state/newick)]
+                                         (download! (str "lisp-soup-" (:seed @state/app) "-t"
+                                                         (:tick (state/soup)) ".nwk")
+                                                    nw)))}
+             "Newick"]
+            (when (exists? js/navigator.clipboard)
+              [:button.link {:title "Copy the tree as Newick"
+                             :on-click (fn []
+                                         (when-let [nw (state/newick)]
+                                           (-> (.writeText js/navigator.clipboard nw)
+                                               (.then (fn []
+                                                        (reset! !copied true)
+                                                        (js/setTimeout #(reset! !copied false) 1500))))))}
+               (if @!copied "Copied" "Copy")])
+            [:button.close {:on-click #(do (swap! state/app assoc :tree? false) (state/pick-birth! nil))} "×"]]
+           [:div.tree-box
+           [:canvas.tree
+            {:ref (fn [el] (reset! !canvas el))
+             :on-click (fn [^js e]
+                         (when-let [snap @state/tree-snap]
+                           (let [^js c @!canvas
+                                 rect (.getBoundingClientRect c)
+                                 id (tree-hit snap (.-width rect) (.-height rect)
+                                              (- (.-clientX e) (.-left rect)) (- (.-clientY e) (.-top rect)))]
+                             (state/pick-birth! (when (not= id pick) id))
+                             (redraw!))))}]]
+           [:div.tree-foot
+            (if pick
+              (let [{:keys [lin gen]} (get-in @state/tree-snap [:births pick])
+                    lit (count @state/!highlight)]
+                [:span (str "Lineage " lin (when (number? gen) (str ", generation " gen)) ": " lit
+                            (if (= 1 lit) " cell in its family" " cells in its family")
+                            ", lit up in the soup. Tap again to clear.")])
+              [:span (if (pos? rows)
+                       "Tap a line to light up that cell and its descendants."
+                       "Births will show here as cells copy.")])]]))})))
 
 ;; ---------------------------------------------------------------------
 ;; The panel
@@ -418,6 +592,7 @@
   [:div.layout {:class (when (:panel? @state/app) "with-panel")}
    [:div.stage-wrap
     [stage]
-    [toolbar]]
+    [toolbar]
+    (when (:tree? @state/app) [tree-widget])]
    (when (:panel? @state/app)
      [panel])])

@@ -64,6 +64,18 @@ two cells are pushed gently apart. Every birth is kept in a family tree,
 under its parent's; extinct branches are forgotten after a while, and
 long-dead ancestors with a single line below them are folded away.
 
+**Tree** opens the family tree: time runs left to right, each line is
+one cell from its birth to now (or to when it was last seen), copies
+branch off their parent's line, living cells end in a dot, and extinct
+branches fade. Lines are coloured by lineage, as the cells are. Tap a
+line to light up that cell and everything descended from it: their
+lines turn white and their clusters get a ring in the soup. Founders
+that never copied are left out. **Newick** downloads the tree (and
+**Copy** copies it): branch lengths are in ticks (60 a second at 1x),
+and every node is labelled `b<birth>_L<lineage>_g<generation>`, with
+`_extinct` on those with no living cluster; the founders hang from one
+root, `soup`.
+
 Tap a cluster to see its lineage, its generation
 and, for a recent copy, its parent's code; the stats line counts copies,
 living lineages and the furthest generation.
@@ -132,6 +144,7 @@ are `.cljs`.
 | --- | --- |
 | `chem.cljc` | particles, kinds, the table, bonds, one tick of the soup, and its rules as EDN |
 | `lang.cljc` | instruction set, interpreter with a step budget, tree helpers, the code printer |
+| `tree.cljc` | the family tree: layout for drawing, and Newick |
 | `mutate.cljc` | sloppy copying (for the copying layer to come) |
 | `fluid.cljc` | the wrap-around water grid |
 | `seeds.cljc` | the hand-written programs the soup starts from, as EDN |
