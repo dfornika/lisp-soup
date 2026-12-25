@@ -106,16 +106,73 @@
                (show-in-host!))))))))
 
 ;; ---------------------------------------------------------------------
-;; The view: the world scaled to fit the canvas
+;; The view
+;;
+;; At zoom 1 the whole world fits the canvas. Zooming in shows less of it
+;; around a centre point (:cx, :cy) in world units. The world wraps, so
+;; the centre can move anywhere: everything is drawn at its copy nearest
+;; the centre, and the view never shows more than one world's width, so
+;; nothing needs drawing twice.
+
+(def min-zoom 1.0)
+(def max-zoom 6.0)
+
+;; {:zoom :cx :cy}; a nil centre means the world's middle
+(defonce !view (atom {:zoom 1.0 :cx nil :cy nil}))
+
+(defn- screen-size []
+  (when-let [^js app (:app @!pixi)]
+    (let [^js screen (.-screen app)]
+      [(.-width screen) (.-height screen)])))
 
 (defn- view [w]
-  (when-let [^js app (:app @!pixi)]
-    (let [^js screen (.-screen app)
-          sw (.-width screen) sh (.-height screen)
-          s  (min (/ sw (:w w)) (/ sh (:h w)))]
-      {:scale s
-       :ox (/ (- sw (* s (:w w))) 2)
-       :oy (/ (- sh (* s (:h w))) 2)})))
+  (when-let [[sw sh] (screen-size)]
+    (let [{:keys [zoom cx cy]} @!view
+          fit (min (/ sw (:w w)) (/ sh (:h w)))
+          s   (* fit zoom)
+          cx  (or cx (/ (:w w) 2))
+          cy  (or cy (/ (:h w) 2))
+          ;; the part of the world on screen, at most one world wide
+          vw  (min (:w w) (/ sw s))
+          vh  (min (:h w) (/ sh s))]
+      {:scale s :cx cx :cy cy
+       :ox (- (/ sw 2) (* cx s))
+       :oy (- (/ sh 2) (* cy s))
+       :x0 (- cx (/ vw 2)) :y0 (- cy (/ vh 2)) :vw vw :vh vh})))
+
+(defn- near
+  "The copy of coordinate `x` nearest the view centre `c`, on a ring of
+  `size`."
+  [c x size]
+  (+ c (world/delta c x size)))
+
+(defn zoomed? [] (> (:zoom @!view) 1.0001))
+
+(defn reset-view! [] (reset! !view {:zoom 1.0 :cx nil :cy nil}))
+
+(defn pan!
+  "Move the view by (dx, dy) screen pixels, the way a drag moves it."
+  [w dx dy]
+  (when-let [{:keys [scale cx cy]} (view w)]
+    (swap! !view assoc
+           :cx (world/wrap (- cx (/ dx scale)) (:w w))
+           :cy (world/wrap (- cy (/ dy scale)) (:h w)))))
+
+(defn zoom-at!
+  "Zoom by `factor` keeping the world point under screen (sx, sy) still."
+  [w sx sy factor]
+  (when-let [{:keys [scale cx cy]} (view w)]
+    (let [[sw sh] (screen-size)
+          z0 (:zoom @!view)
+          z1 (max min-zoom (min max-zoom (* z0 factor)))
+          k  (/ z0 z1)
+          ;; the point under the pointer, relative to the centre
+          px (/ (- sx (/ sw 2)) scale)
+          py (/ (- sy (/ sh 2)) scale)]
+      (swap! !view assoc
+             :zoom z1
+             :cx (world/wrap (+ cx (* px (- 1 k))) (:w w))
+             :cy (world/wrap (+ cy (* py (- 1 k))) (:h w))))))
 
 (defn canvas-size
   "[width height] of the canvas in CSS pixels, once it has one."
@@ -129,7 +186,9 @@
   "World coordinates of a point on the canvas, and the scale."
   [w sx sy]
   (when-let [{:keys [scale ox oy]} (view w)]
-    {:x (/ (- sx ox) scale) :y (/ (- sy oy) scale) :scale scale}))
+    {:x (world/wrap (/ (- sx ox) scale) (:w w))
+     :y (world/wrap (/ (- sy oy) scale) (:h w))
+     :scale scale}))
 
 ;; ---------------------------------------------------------------------
 ;; Creatures
@@ -227,7 +286,7 @@
                      kept (:creatures w))]
     (swap! !pixi assoc :creatures all :synced w)))
 
-(defn- move-creatures! [w t]
+(defn- move-creatures! [w t {:keys [cx cy]}]
   (let [{:keys [creatures]} @!pixi]
     (doseq [c (:creatures w)]
       (when-let [{:keys [^js root joints]} (get creatures (:id c))]
@@ -236,7 +295,7 @@
               left (- (:max-age c) (:age c))
               fade (min 1.0 (/ left 120) (+ 0.35 (/ (:energy c) 4)))
               glow (/ (:glow c) 9)]
-          (.set (.-position root) (:x c) (:y c))
+          (.set (.-position root) (near cx (:x c) (:w w)) (near cy (:y c) (:h w)))
           (set! (.-rotation root) (:heading c))
           (.set (.-scale root) grow grow)
           (set! (.-alpha root) (max 0.15 (* fade (+ 0.8 (* 0.2 glow)))))
@@ -268,7 +327,7 @@
           (.set (.-scale sp) sc sc)
           (set! (.-alpha sp) (* 0.2 s)))))))
 
-(defn- move-motes! [w steps]
+(defn- move-motes! [w steps {:keys [cx cy]}]
   (let [{:keys [layers texture motes]} @!pixi
         ^js layer (:motes layers)
         motes (or motes
@@ -291,7 +350,7 @@
         (let [[u v] (fluid/sample f (.-x m) (.-y m))]
           (set! (.-x m) (world/wrap (+ (.-x m) (* steps u 1.4)) (:w w)))
           (set! (.-y m) (world/wrap (+ (.-y m) (* steps v 1.4)) (:h w)))))
-      (.set (.-position ^js (aget kids i)) (.-x m) (.-y m)))))
+      (.set (.-position ^js (aget kids i)) (near cx (.-x m) (:w w)) (near cy (.-y m) (:h w))))))
 
 ;; ---------------------------------------------------------------------
 ;; Each frame
@@ -301,28 +360,31 @@
   (for the motes), `selected` the id of the creature to ring."
   [w steps selected]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
-    (when-let [{:keys [scale ox oy]} (view w)]
+    (when-let [{:keys [scale ox oy cx cy x0 y0 vw vh] :as v} (view w)]
       (let [^js wl (:world layers)
             ^js bg (:bg layers)
+            ^js mask (:mask layers)
             ^js ring (:ring layers)
             t (/ (js/performance.now) 1000)]
         (.set (.-position wl) ox oy)
         (.set (.-scale wl) scale scale)
-        (.set (.-position ^js (:mask layers)) ox oy)
-        (.set (.-scale ^js (:mask layers)) scale scale)
-        (when-not (= [(:w w) (:h w)] (:size @!pixi))
-          (-> bg (.clear) (.rect 0 0 (:w w) (:h w)) (.fill #js {:color 0x070812}))
-          (-> ^js (:mask layers) (.clear) (.rect 0 0 (:w w) (:h w)) (.fill #js {:color 0xffffff}))
-          (swap! !pixi assoc :size [(:w w) (:h w)]))
+        (.set (.-position mask) ox oy)
+        (.set (.-scale mask) scale scale)
+        ;; the background and the mask cover the part of the world in view
+        (let [area [x0 y0 vw vh]]
+          (when-not (= area (:area @!pixi))
+            (-> bg (.clear) (.rect x0 y0 vw vh) (.fill #js {:color 0x070812}))
+            (-> mask (.clear) (.rect x0 y0 vw vh) (.fill #js {:color 0xffffff}))
+            (swap! !pixi assoc :area area)))
         (draw-light! w)
-        (move-motes! w steps)
+        (move-motes! w steps v)
         (when-not (identical? w (:synced @!pixi))
           (sync-creatures! w))
-        (move-creatures! w t)
+        (move-creatures! w t v)
         (.clear ring)
         (when-let [c (and selected (world/creature w selected))]
           (let [r (+ 10 (* 0.8 (get-in c [:body :radius])))]
-            (-> ring (.circle (:x c) (:y c) r)
+            (-> ring (.circle (near cx (:x c) (:w w)) (near cy (:y c) (:h w)) r)
                 (.stroke #js {:width (/ 1.5 scale) :color 0xffffff :alpha 0.6}))))))))
 
 (defn reset-creatures!
@@ -330,6 +392,6 @@
   []
   (doseq [[_ d] (:creatures @!pixi)]
     (.destroy ^js (:root d) #js {:children true}))
-  (swap! !pixi assoc :creatures {} :motes nil :size nil :synced nil)
+  (swap! !pixi assoc :creatures {} :motes nil :area nil :synced nil)
   (when-let [^js layer (get-in @!pixi [:layers :motes])]
     (.removeChildren layer)))

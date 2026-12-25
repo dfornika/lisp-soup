@@ -31,7 +31,8 @@ html, body {
 .layout { display: flex; height: 100%; }
 
 .stage-wrap { flex: 1 1 auto; min-width: 0; position: relative; }
-.stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: pointer; }
+.stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.stage:active { cursor: grabbing; }
 .stage canvas { display: block; }
 
 /* Buttons over the top-left corner of the soup */
