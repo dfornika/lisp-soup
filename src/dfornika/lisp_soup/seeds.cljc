@@ -1,0 +1,60 @@
+(ns dfornika.lisp-soup.seeds
+  "The hand-written creatures a soup starts from, as EDN. Metadata on a
+  list sets its segment's look; plain lists get a look from their code."
+  (:require #?(:clj [clojure.edn :as edn] :cljs [cljs.reader :as edn])
+            [dfornika.lisp-soup.lang :as lang]))
+
+(def seeds-edn
+  "[{:name \"drifter\" :hue 0.33
+     :about \"A plant: soaks up light, copies itself when it's full.\"
+     :program
+     ^{:len 26 :width 9 :stiff 0.7}
+     (do ^{:curve 0.6 :len 18} (eat)
+         ^{:curve -0.6 :len 18} (eat)
+         ^{:len 14 :stiff 0.2} (when (> energy 14) (copy))
+         (glow light))}
+
+    {:name \"swimmer\" :hue 0.55
+     :about \"Swims and wanders, grazing as it goes.\"
+     :program
+     ^{:len 18 :width 7}
+     (do (swim 3)
+         (turn (- rnd 4))
+         ^{:len 32 :stiff 0.1 :curve 0.3} (eat)
+         (when (> energy 16) ^{:hue 0.95 :width 5} (copy)))}
+
+    {:name \"seeker\" :hue 0.12
+     :about \"Swims while it's dark, stops to feed where it's bright.\"
+     :program
+     (do (if (< light 4) (swim 4) (eat))
+         (eat)
+         (turn 1)
+         (when (> energy 12) (copy) (copy)))}
+
+    {:name \"whirl\" :hue 0.68
+     :about \"Spins the water around itself.\"
+     :program
+     ^{:width 10}
+     (do (stir 3)
+         (eat)
+         (eat)
+         ^{:curve 1.0 :stiff 0.05 :len 40} (when (> energy 15) (rep 2 (copy))))}
+
+    {:name \"sharer\" :hue 0.9
+     :about \"Passes its plasmids to whoever comes close.\"
+     :program
+     ^{:len 22}
+     (do (eat)
+         (when (> near 1) ^{:hue 0.5 :width 12 :curve -0.8} (share))
+         (swim 1)
+         (when (> energy 14) (copy)))}]")
+
+(defn- clean
+  "Keep only the metadata that means something to the body."
+  [form]
+  (if (lang/form? form)
+    (lang/make-list (map clean form) (lang/clean-meta (meta form)))
+    form))
+
+(def seeds
+  (mapv #(update % :program clean) (edn/read-string seeds-edn)))

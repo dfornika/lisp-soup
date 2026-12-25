@@ -1,0 +1,9 @@
+/node_modules/
+/.shadow-cljs/
+/out/
+/public/js/
+/target/
+.cpcache/
+.nrepl-port
+.clj-kondo/.cache
+.lsp/.cache

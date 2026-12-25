@@ -1,0 +1,19 @@
+{
+  "name": "lisp-soup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An idle art-toy where little Lisp programs live, copy and evolve",
+  "scripts": {
+    "dev": "shadow-cljs watch app",
+    "release": "shadow-cljs release app",
+    "test": "shadow-cljs compile test && node out/node-tests.js"
+  },
+  "dependencies": {
+    "pixi.js": "^8.23.0",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3"
+  },
+  "devDependencies": {
+    "shadow-cljs": "^3.6.0"
+  }
+}
