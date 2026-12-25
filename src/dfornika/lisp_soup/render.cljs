@@ -148,6 +148,17 @@
 
 (defn zoomed? [] (> (:zoom @!view) 1.0001))
 
+(defn follow!
+  "Ease the view's centre toward world point (x, y), the short way round
+  the wrap. `k` (0-1) is how much of the gap to close this frame."
+  [w x y k]
+  (let [{:keys [cx cy]} @!view
+        cx (or cx (/ (:w w) 2))
+        cy (or cy (/ (:h w) 2))]
+    (swap! !view assoc
+           :cx (world/wrap (+ cx (* k (world/delta cx x (:w w)))) (:w w))
+           :cy (world/wrap (+ cy (* k (world/delta cy y (:h w)))) (:h w)))))
+
 (defn reset-view! [] (reset! !view {:zoom 1.0 :cx nil :cy nil}))
 
 (defn pan!

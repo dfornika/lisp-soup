@@ -85,12 +85,15 @@
                             {d0 :d mx0 :mx my0 :my} (:pinch @!g)]
                         (when (and d0 (pos? d0))
                           (render/zoom-at! w mx my (/ d d0))
-                          (render/pan! w (- mx mx0) (- my my0)))
+                          (render/pan! w (- mx mx0) (- my my0))
+                          (swap! state/app assoc :follow? false))
                         (swap! !g assoc :pinch now))
                       (let [[sx sy] (:start @!g)]
                         (when (or (:moved? @!g)
                                   (> (js/Math.hypot (- x sx) (- y sy)) 8))
                           (swap! !g assoc :moved? true)
+                          ;; dragging takes the view back from the follow
+                          (swap! state/app assoc :follow? false)
                           (render/pan! w (- x px) (- y py)))))
                     (swap! state/app assoc :zoomed? (render/zoomed?)))))))
           :on-pointer-up
@@ -118,7 +121,7 @@
 (defn- speed-label [s] (if (< s 1) "½×" (str s "×")))
 
 (defn- toolbar []
-  (let [{:keys [running? speed panel?]} @state/app]
+  (let [{:keys [running? speed panel? selected follow?]} @state/app]
     [:div.toolbar
      [:span.title "lisp-soup"]
      [:button {:on-click #(swap! state/app update :running? not)
@@ -140,6 +143,11 @@
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
       "Code"]
+     (when selected
+       [:button {:on-click #(swap! state/app update :follow? not)
+                 :class (when follow? "on")
+                 :title "Keep the selected creature in the middle of the view"}
+        "Follow"])
      (when (:zoomed? @state/app)
        [:button {:on-click (fn [] (render/reset-view!) (swap! state/app assoc :zoomed? false))
                  :title "Zoom back out to the whole soup"}
