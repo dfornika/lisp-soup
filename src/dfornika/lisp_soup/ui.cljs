@@ -174,7 +174,7 @@
     (fn []
       (when-let [{:keys [creature alive?]} @state/inspected]
         (let [{:keys [id name lineage generation age energy nodes children plasmids
-                      program parent-program hue]} creature]
+                      bites bitten program parent-program hue]} creature]
           [:div.creature
            [:h3 [swatch hue] (str name " #" id)
             (when-not alive? [:span.dead " (gone)"])]
@@ -185,7 +185,9 @@
             [:span "energy " (fmt energy 1)]
             [:span nodes " nodes"]
             [:span children " children"]
-            (when (pos? plasmids) [:span plasmids " plasmids in"])]
+            (when (pos? plasmids) [:span plasmids " plasmids in"])
+            (when (pos? bites) [:span bites " bites"])
+            (when (pos? bitten) [:span "bitten " bitten "×"])]
            [code-view program]
            (when parent-program
              [:div
