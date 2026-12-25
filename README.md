@@ -5,6 +5,33 @@ evolve. Watch the soup drift; tap a creature to read the code it's made of.
 
 Live: https://dfornika.github.io/lisp-soup/
 
+## Chemistry (the default view)
+
+The soup opens in **Chemistry**: about 1,200 particles, each carrying one
+small piece of code, like `(swim 2)`, `(eat)` or `(when)` (a list with its
+own atoms and no lists inside). A particle's kind is the symbol at its
+head (maths and senses count as one kind), and its colour shows the kind.
+
+Kinds pull and push each other through a table, the way colours do in
+particle life: everything pushes apart when very close, and further out
+each pair pulls or pushes by the table, which needn't be symmetric, so
+things chase. Particles that are drawn to each other bond when they
+touch, if the one taking the other has room (`do` holds four, `if` and
+`when` three, `rep` and maths two, actions one). Bonds are springs that
+snap when pulled too far, and now and then let go by themselves. The
+water carries everything, so currents stretch and tear clusters.
+
+Bonds nest, so every cluster reads as a program: a particle's bonded
+children are the lists inside its list. Tap a cluster to read its code.
+Nothing runs the code yet; that's the next layer.
+
+**Tune** opens sliders for the table's strength, how far particles
+reach, how much a bond holds and the current, plus **New table** for a
+fresh random table and an EDN editor for the table itself. All the
+rules are in [`chem.cljc`](src/dfornika/lisp_soup/chem.cljc).
+
+**Creatures** switches to the older simulation, below.
+
 ## What you're looking at
 
 Every creature is a small program written in a tiny Lisp. Its **body is

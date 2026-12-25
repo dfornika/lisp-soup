@@ -12,6 +12,7 @@
   way the water is moving."
   (:require ["pixi.js" :as pixi]
             [dfornika.lisp-soup.body :as body]
+            [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.fluid :as fluid]
             [dfornika.lisp-soup.palette :as palette]
             [dfornika.lisp-soup.world :as world]))
@@ -85,12 +86,16 @@
                    light  (pixi/Container.)
                    motes  (pixi/Container.)
                    beings (pixi/Container.)
+                   bonds  (pixi/Graphics.)
+                   dots   (pixi/Container.)
                    ring   (pixi/Graphics.)
                    mask   (pixi/Graphics.)
                    tex    (glow-texture)]
                (set! (.-blendMode light) "add")
                (set! (.-blendMode motes) "add")
-               (doseq [c [bg light motes beings ring]] (.addChild world-layer c))
+               (set! (.-blendMode dots) "add")
+               (set! (.-blendMode bonds) "add")
+               (doseq [c [bg light motes beings bonds dots ring]] (.addChild world-layer c))
                (.addChild stage world-layer)
                ;; nothing drawn outside the world's edges
                (.addChild stage mask)
@@ -98,7 +103,8 @@
                (reset! !pixi {:app       app
                               :texture   tex
                               :layers    {:world world-layer :bg bg :light light :mask mask
-                                          :motes motes :beings beings :ring ring}
+                                          :motes motes :beings beings :ring ring
+                                          :bonds bonds :dots dots}
                               :creatures {}
                               :motes     nil
                               :size      nil})
@@ -461,6 +467,8 @@
 ;; ---------------------------------------------------------------------
 ;; Each frame
 
+(declare show-mode!)
+
 (defn draw!
   "Draw world `w`. `steps` is how many ticks passed since the last frame
   (for the motes), `selected` the id of the creature to ring."
@@ -472,6 +480,7 @@
             ^js mask (:mask layers)
             ^js ring (:ring layers)
             t (/ (js/performance.now) 1000)]
+        (show-mode! :creatures)
         (.set (.-position wl) ox oy)
         (.set (.-scale wl) scale scale)
         (.set (.-position mask) ox oy)
@@ -492,6 +501,87 @@
           (let [r (+ 10 (* 0.8 (get-in c [:body :radius])))]
             (-> ring (.circle (near cx (:x c) (:w w)) (near cy (:y c) (:h w)) r)
                 (.stroke #js {:width (/ 1.5 scale) :color 0xffffff :alpha 0.6}))))))))
+
+;; ---------------------------------------------------------------------
+;; Chemistry
+
+(defn- show-mode!
+  "Show the layers for :creatures or :chem and hide the others."
+  [mode]
+  (let [{:keys [beings light bonds dots]} (:layers @!pixi)
+        chem? (= mode :chem)]
+    (set! (.-visible ^js beings) (not chem?))
+    (set! (.-visible ^js light) (not chem?))
+    (set! (.-visible ^js bonds) chem?)
+    (set! (.-visible ^js dots) chem?)))
+
+(def ^:private kind-tints
+  (mapv #(palette/hsl->rgb % 0.85 0.62) chem/kind-hues))
+
+(defn- draw-chem!
+  "The particles as soft glowing dots tinted by kind, the bonds as faint
+  lines, and a ring round each particle of the picked cluster."
+  [cw {:keys [cx cy scale]} picked]
+  (let [{:keys [layers texture]} @!pixi
+        ^js layer (:dots layers)
+        ^js g (:bonds layers)
+        ^js ring (:ring layers)
+        {:keys [n w h ^ints kind ^ints parent]} cw
+        ^doubles xs (:x cw) ^doubles ys (:y cw)
+        kids (.-children layer)]
+    ;; one sprite per particle, kept from frame to frame
+    (when (not= n (.-length kids))
+      (.removeChildren layer)
+      (dotimes [_ n]
+        (let [^js s (pixi/Sprite. texture)]
+          (.set (.-anchor s) 0.5)
+          (.set (.-scale s) 0.16 0.16)
+          (.addChild layer s))))
+    (let [kids (.-children layer)
+          px (js/Float64Array. n) py (js/Float64Array. n)]
+      (dotimes [i n]
+        (let [x (near cx (aget xs i) w)
+              y (near cy (aget ys i) h)
+              ^js s (aget kids i)]
+          (aset px i x) (aset py i y)
+          (.set (.-position s) x y)
+          (set! (.-tint s) (nth kind-tints (aget kind i)))))
+      (.clear g)
+      (dotimes [j n]
+        (let [i (aget parent j)]
+          (when (>= i 0)
+            (let [x1 (aget px i) y1 (aget py i) x2 (aget px j) y2 (aget py j)]
+              ;; a bond across the view's edge would streak over everything
+              (when (and (< (js/Math.abs (- x1 x2)) (/ w 2)) (< (js/Math.abs (- y1 y2)) (/ h 2)))
+                (-> g (.moveTo x1 y1) (.lineTo x2 y2)))))))
+      (.stroke g #js {:width 1.4 :color 0xb8c4ff :alpha 0.35})
+      (.clear ring)
+      (when picked
+        (doseq [i (chem/cluster cw (chem/root-of cw picked))]
+          (-> ring (.circle (aget px i) (aget py i) 6)
+              (.stroke #js {:width (/ 1.2 scale) :color 0xffffff :alpha 0.55})))))))
+
+(defn draw-chemistry!
+  "Draw chemistry soup `cw`: the water's motes and the particles.
+  `picked` is the index of a particle whose cluster to ring."
+  [cw steps picked]
+  (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
+    (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
+      (let [^js wl (:world layers)
+            ^js bg (:bg layers)
+            ^js mask (:mask layers)]
+        (show-mode! :chem)
+        (.set (.-position wl) ox oy)
+        (.set (.-scale wl) scale scale)
+        (.set (.-position mask) ox oy)
+        (.set (.-scale mask) scale scale)
+        (let [area [x0 y0 vw vh]]
+          (when-not (= area (:area @!pixi))
+            (-> bg (.clear) (.rect x0 y0 vw vh) (.fill #js {:color 0x070812}))
+            (-> mask (.clear) (.rect x0 y0 vw vh) (.fill #js {:color 0xffffff}))
+            (swap! !pixi assoc :area area)))
+        (move-motes! cw steps v)
+        (draw-chem! cw v picked)))))
 
 (defn reset-creatures!
   "Forget every creature drawing (for a new soup)."

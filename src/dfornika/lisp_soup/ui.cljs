@@ -2,6 +2,8 @@
   "The page: the soup filling the screen, a few buttons over it, and a
   panel that shows the code of the creature you tap."
   (:require [reagent.core :as r]
+            [cljs.reader :as reader]
+            [dfornika.lisp-soup.chem :as chem]
             [dfornika.lisp-soup.lang :as lang]
             [dfornika.lisp-soup.palette :as palette]
             [dfornika.lisp-soup.render :as render]
@@ -18,11 +20,14 @@
     [(- (.-clientX e) (.-left rect)) (- (.-clientY e) (.-top rect))]))
 
 (defn- tap!
-  "Select the creature under a tap, or clear the selection."
+  "Select the creature (or, in chemistry, the cluster) under a tap, or
+  clear the selection."
   [sx sy]
-  (when-let [w @state/!world]
+  (when-let [w (state/soup)]
     (when-let [{:keys [x y scale]} (render/screen->world w sx sy)]
-      (state/select! (:id (world/pick w x y (/ 22 scale)))))))
+      (if (= :chem (:mode @state/app))
+        (state/pick-particle! (chem/pick w x y (/ 16 scale)))
+        (state/select! (:id (world/pick w x y (/ 22 scale))))))))
 
 (defn- pinch-shape [pts]
   (let [[[ax ay] [bx by]] (vals pts)]
@@ -41,7 +46,7 @@
         !g     (atom nil)
         on-wheel (fn [^js e]
                    (.preventDefault e)
-                   (when-let [w @state/!world]
+                   (when-let [w (state/soup)]
                      (let [[sx sy] (local @!el e)
                            ;; line-based wheels report small numbers
                            dy (* (.-deltaY e) (if (= 1 (.-deltaMode e)) 30 1))]
@@ -76,7 +81,7 @@
             (let [id (.-pointerId e)]
               (when-let [[px py] (get @!down id)]
                 (let [[x y :as p] (local @!el e)
-                      w @state/!world]
+                      w (state/soup)]
                   (swap! !down assoc id p)
                   (when w
                     (if (= 2 (count @!down))
@@ -120,10 +125,23 @@
 
 (defn- speed-label [s] (if (< s 1) "½×" (str s "×")))
 
+(defn- set-mode! [mode]
+  (render/reset-view!)
+  (swap! state/app assoc :mode mode :zoomed? false :follow? false)
+  (state/refresh!))
+
 (defn- toolbar []
-  (let [{:keys [running? speed panel? selected follow?]} @state/app]
+  (let [{:keys [running? speed panel? selected picked follow? mode]} @state/app
+        chem? (= mode :chem)]
     [:div.toolbar
      [:span.title "lisp-soup"]
+     [:span.modes
+      [:button {:class (when chem? "on") :on-click #(set-mode! :chem)
+                :title "Particles of code that pull, push and bond"}
+       "Chemistry"]
+      [:button {:class (when-not chem? "on") :on-click #(set-mode! :creatures)
+                :title "Creatures that run their code, copy and evolve"}
+       "Creatures"]]
      [:button {:on-click #(swap! state/app update :running? not)
                :title (if running? "Pause" "Play")}
       (if running? "Pause" "Play")]
@@ -142,11 +160,11 @@
       "New soup"]
      [:button {:on-click #(swap! state/app update :panel? not)
                :class (when panel? "on")}
-      "Code"]
-     (when selected
+      (if chem? "Tune" "Code")]
+     (when (if chem? picked selected)
        [:button {:on-click #(swap! state/app update :follow? not)
                  :class (when follow? "on")
-                 :title "Keep the selected creature in the middle of the view"}
+                 :title "Keep the selection in the middle of the view"}
         "Follow"])
      (when (:zoomed? @state/app)
        [:button {:on-click (fn [] (render/reset-view!) (swap! state/app assoc :zoomed? false))
@@ -224,15 +242,103 @@
      [:span shares " plasmids passed"]
      [:span (fmt (/ tick 60) 0) " s"]]))
 
+;; ---------------------------------------------------------------------
+;; The chemistry panel
+
+(defn- slider
+  "A labelled slider for the chemistry rule at `path`."
+  [label path lo hi step]
+  (let [v (get-in @state/chem-rules path)]
+    [:label.slider
+     [:span.name label]
+     [:input {:type "range" :min lo :max hi :step step :value (or v lo)
+              :on-change #(state/set-chem-rule! path (js/parseFloat (.. % -target -value)))}]
+     [:span.value (fmt (or v 0) (if (< step 1) 2 0))]]))
+
+(defn- table-editor []
+  (let [open? (r/atom false)
+        text  (r/atom nil)
+        err   (r/atom nil)]
+    (fn []
+      [:div.table-editor
+       [:button.link {:on-click (fn []
+                                  (when-not @open?
+                                    (reset! text (pr-str (:table @state/chem-rules)))
+                                    (reset! err nil))
+                                  (swap! open? not))}
+        (if @open? "Hide the table" "Edit the table as EDN")]
+       (when @open?
+         [:div
+          [:textarea {:value @text :rows 10 :spell-check false
+                      :on-change #(reset! text (.. % -target -value))}]
+          [:div.row
+           [:button {:on-click (fn []
+                                 (try
+                                   (let [t (reader/read-string @text)]
+                                     (if (map? t)
+                                       (do (state/set-chem-rule! [:table] t) (reset! err nil))
+                                       (reset! err "That isn't a map.")))
+                                   (catch :default e (reset! err (str "Couldn't read it: " (.-message e))))))}
+            "Apply"]
+           [:button {:on-click #(reset! text (pr-str (:table @state/chem-rules)))} "Reset"]]
+          (when @err [:div.err @err])])])))
+
+(defn- chem-tune []
+  [:div.tune
+   [slider "Pull and push" [:forces :strength] 0 3 0.05]
+   [slider "Reach" [:forces :r-max] 20 120 1]
+   [slider "Bond strength" [:bonds :snap] 1.2 6 0.1]
+   [slider "Current" [:water :current] 0 3 0.05]
+   [:div.row
+    [:button {:on-click state/new-table! :title "A new random table of who pulls whom"}
+     "New table"]]
+   [table-editor]])
+
+(defn- chem-help []
+  [:div.help
+   [:p "Each particle carries one small piece of code, like "
+    [:code "(swim 2)"] " or " [:code "(when)"]
+    ". Its colour is its kind, from the symbol at its head, and kinds pull
+    and push each other by a table, the way colours do in async-life."]
+   [:p "Particles drawn to each other bond when they touch, if the one
+    taking the other has room (a do holds four, if and when three, rep
+    and maths two, actions one). Bonds stretch, and snap when pulled too far or now and
+    then by themselves. A bonded cluster reads as a program. Nothing runs
+    yet."]
+   [:p "Tap a cluster to read its code."]])
+
+(defn- chem-picked-view []
+  (when-let [{:keys [size program]} @state/chem-picked]
+    [:div.creature
+     [:h3 (str "A cluster of " size (if (= 1 size) " particle" " particles"))]
+     [code-view program]]))
+
+(defn- chem-stats-line []
+  (when-let [{:keys [particles bonds clusters loose biggest formed broken tick]} @state/chem-stats]
+    [:div.stats
+     [:span particles " particles"]
+     [:span bonds " bonds"]
+     [:span clusters " clusters"]
+     [:span loose " loose"]
+     [:span "biggest " biggest]
+     [:span formed " formed"]
+     [:span broken " broken"]
+     [:span (fmt (/ tick 60) 0) " s"]]))
+
 (defn- panel []
-  [:div.panel
-   [:div.panel-head
-    [stats-line]
-    [:button.close {:on-click #(swap! state/app assoc :panel? false)} "×"]]
-   (if (:selected @state/app)
-     [creature-view]
-     [help])
-   [:div.seed "seed " (:seed @state/app)]])
+  (let [chem? (= :chem (:mode @state/app))]
+    [:div.panel
+     [:div.panel-head
+      (if chem? [chem-stats-line] [stats-line])
+      [:button.close {:on-click #(swap! state/app assoc :panel? false)} "×"]]
+     (if chem?
+       [:div
+        [chem-tune]
+        (if (:picked @state/app) [chem-picked-view] [chem-help])]
+       (if (:selected @state/app)
+         [creature-view]
+         [help]))
+     [:div.seed "seed " (:seed @state/app)]]))
 
 (defn app []
   [:div.layout {:class (when (:panel? @state/app) "with-panel")}
