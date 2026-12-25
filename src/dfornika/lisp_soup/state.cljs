@@ -18,6 +18,8 @@
                       ;; the view keeps the picked cluster centred
                       :follow?  false
                       ;; the crackle of reactions, off until asked for
+                      ;; how bonds are drawn: :lines, :faint or :hidden
+                      :bonds    :lines
                       :sound?   false
                       :volume   0.5
                       :seed     nil}))

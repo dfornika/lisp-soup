@@ -36,14 +36,14 @@
   (when-not @state/!chem
     (when-let [[w h] (render/canvas-size)]
       (state/new-soup! (:seed @state/app) w h)))
-  (let [{:keys [running? speed picked sound?]} @state/app
+  (let [{:keys [running? speed picked sound? bonds]} @state/app
         steps (if (and running? @state/!chem) (steps-this-frame speed) 0)]
     (when (pos? steps)
       (swap! state/!chem chem/run steps))
     (when-let [w @state/!chem]
       (follow! w ticker)
       (let [frames (/ (or (.-deltaMS ticker) 16.7) 16.7)
-            fresh  (render/draw! w steps picked frames)]
+            fresh  (render/draw! w steps picked frames bonds)]
         (when sound? (sound/crackle! fresh))))
     (when (zero? (mod (swap! !frame inc) 15))
       (state/refresh!))))

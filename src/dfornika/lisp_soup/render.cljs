@@ -359,7 +359,7 @@
 (defn- draw-chem!
   "The particles as soft glowing dots tinted by kind, the bonds as faint
   lines, and a ring round each particle of the picked cluster."
-  [cw {:keys [cx cy scale]} picked]
+  [cw {:keys [cx cy scale]} picked bonds]
   (let [{:keys [layers texture]} @!pixi
         ^js layer (:dots layers)
         ^js g (:bonds layers)
@@ -390,8 +390,10 @@
           (set! (.-tint s) (nth kind-tints (aget kind i)))))
       (.clear g)
       ;; stiff bonds drawn thick, floppy tethers thin: three passes
-      (let [^doubles stiff (:stiff cw)]
-        (doseq [[lo hi width alpha] [[0.0 0.4 0.7 0.28] [0.4 0.7 1.3 0.33] [0.7 1.01 2.0 0.38]]]
+      (let [^doubles stiff (:stiff cw)
+            shown (case bonds :hidden 0 :faint 0.35 1)]
+        (doseq [[lo hi width alpha] (when (pos? shown)
+                                      [[0.0 0.4 0.7 0.28] [0.4 0.7 1.3 0.33] [0.7 1.01 2.0 0.38]])]
           (.beginPath g)
           (dotimes [j n]
             (let [i (aget parent j)
@@ -401,19 +403,31 @@
                   ;; a bond across the view's edge would streak over everything
                   (when (and (< (js/Math.abs (- x1 x2)) (/ w 2)) (< (js/Math.abs (- y1 y2)) (/ h 2)))
                     (-> g (.moveTo x1 y1) (.lineTo x2 y2)))))))
-          (.stroke g #js {:width width :color 0xb8c4ff :alpha alpha})))
+          (.stroke g #js {:width width :color 0xb8c4ff :alpha (* shown alpha)})))
       (.clear ring)
       (when picked
-        (doseq [i (chem/cluster cw (chem/root-of cw picked))]
-          (-> ring (.circle (aget px i) (aget py i) 6)
-              (.stroke #js {:width (/ 1.2 scale) :color 0xffffff :alpha 0.55})))))))
+        (let [members (chem/cluster cw (chem/root-of cw picked))]
+          (doseq [i members]
+            (-> ring (.circle (aget px i) (aget py i) 6)
+                (.stroke #js {:width (/ 1.2 scale) :color 0xffffff :alpha 0.55})))
+          ;; the picked cluster's bonds show even when the rest are hidden
+          (when (not= bonds :lines)
+            (.beginPath ring)
+            (doseq [j members]
+              (let [i (aget parent j)]
+                (when (>= i 0)
+                  (let [x1 (aget px i) y1 (aget py i) x2 (aget px j) y2 (aget py j)]
+                    (when (and (< (js/Math.abs (- x1 x2)) (/ w 2)) (< (js/Math.abs (- y1 y2)) (/ h 2)))
+                      (-> ring (.moveTo x1 y1) (.lineTo x2 y2)))))))
+            (.stroke ring #js {:width (/ 1.4 scale) :color 0xffffff :alpha 0.5})))))))
 
 (defn draw!
   "Draw chemistry soup `cw`: the water's motes, the particles and the
   sparks. `picked` is the index of a particle whose cluster to ring.
   `frames` is how many display frames went by. Returns the reactions
-  that happened since the last call, as [tick x y burst]."
-  [cw steps picked frames]
+  that happened since the last call, as [tick x y burst]. `bonds` is
+  how to draw the bonds: :lines, :faint or :hidden."
+  [cw steps picked frames bonds]
   (when-let [{:keys [layers]} (and (:layers @!pixi) @!pixi)]
     (when-let [{:keys [scale ox oy x0 y0 vw vh] :as v} (view cw)]
       (let [^js wl (:world layers)
@@ -430,7 +444,7 @@
             (swap! !pixi assoc :area area)))
         (draw-light! cw)
         (move-motes! cw steps v)
-        (draw-chem! cw v picked)
+        (draw-chem! cw v picked bonds)
         (let [fresh (new-events cw)]
           ;; a cascade of hundreds would be a white-out: show the last few
           (doseq [[_ x y b] (concat (filter #(>= (nth % 3) 4) fresh)

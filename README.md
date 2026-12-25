@@ -69,6 +69,8 @@ fresh random ones, EDN editors for both, and a volume slider while the
 sound is on. All the rules are in
 [`chem.cljc`](src/dfornika/lisp_soup/chem.cljc).
 
+**Bonds** cycles how bonds are drawn: lines, faint, or hidden (they still
+hold; a tapped cluster shows its own bonds either way).
 **Looking around.** Drag to pan (the soup wraps, so you can keep going),
 and pinch or use the mouse wheel to zoom in, up to 10×. **Fit** zooms back
 out to the whole soup. The view follows the cluster you tap; dragging
