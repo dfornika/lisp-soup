@@ -231,3 +231,38 @@
         (let [b (into {0 {:parent nil}} (for [i (range 1 11)] [i {:parent 0 :died (* 10 i)}]))
               out (prune b #{0} 50 {:fade 1000 :tree-max 6})]
           (is (= #{0 6 7 8 9 10} (set (keys out)))))))))
+
+(deftest biting
+  (let [base (-> (lone [['(do) nil] ['(bite) 0] ['(eat) nil] ['(eat) 2]])
+                 (assoc-in [:rules :reactions] [])
+                 (update-in [:rules :code] merge {:bite-rate 1.0 :graft 0.0})
+                 (assoc :energy (double-array 4 2.0))
+                 (assoc :lin (int-array [1 1 2 2])))]
+    (testing "a biter takes a small cluster of another lineage whole and digests it"
+      (let [w (chem/run base 3)]
+        (is (pos? (:bitten w)))
+        (is (every? #(neg? (aget (:parent w) %)) [2 3]))
+        (is (empty? (nth (:children w) 2)))
+        (is (> (aget (:energy w) 1) 2.0))))
+    (testing "but leaves its own lineage alone"
+      (let [w (chem/run (assoc base :lin (int-array [1 1 1 1])) 3)]
+        (is (zero? (:bitten w)))
+        (is (= 2 (aget (:parent w) 3)))))
+    (testing "and now and then grafts an intact branch on whole"
+      (let [w (chem/run (assoc-in base [:rules :code :graft] 1.0) 3)]
+        (is (pos? (:grafted w)))
+        (is (= 1 (aget (:lin w) 2)))
+        (is (= 0 (chem/root-of w 2)))))))
+
+(deftest links
+  (let [base (-> (lone [['(link) nil] ['(do) 0] ['(eat) 1] ['(eat) 1] ['(do) 0] ['(eat) 4] ['(eat) 4]])
+                 (assoc-in [:rules :reactions] []))]
+    (testing "a link's cells are cells of their own"
+      (let [cells (chem/cell-roots (:n base) (:parent base) (:kind base))]
+        (is (= [0 1 1 1 4 4 4] (vec cells)))))
+    (testing "and its tethers are long: the cells drift out to about their length"
+      (let [w (chem/run base 400)
+            d (fn [i j] (Math/hypot (- (aget (:x w) i) (aget (:x w) j)) (- (aget (:y w) i) (aget (:y w) j))))]
+        (is (< 30 (d 0 1) 65))
+        (is (< 30 (d 0 4) 65))
+        (is (< (d 1 2) 16))))))

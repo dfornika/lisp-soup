@@ -40,8 +40,8 @@ turns the light where it sits (the warm patches drifting about) into
 energy, `glow` makes it shine and `stir` swirls the water. Swimming costs
 energy, which seeps along bonds, so a cluster swims on what its eaters
 catch. The water drags harder across a bond than along it, so a waving
-chain glides along its length like an eel. `bud`, `share` and `bite`
-do nothing yet.
+chain glides along its length like an eel. `bite` and `link` are below;
+`bud` and `share` do nothing yet.
 
 **Clusters copy themselves.** A cluster that runs `copy` builds a copy of
 its own program, part by part, from particles nearby: it reaches for a
@@ -63,6 +63,27 @@ from the middle, there's a small flash in the lineage's colour, and the
 two cells are pushed gently apart. Every birth is kept in a family tree,
 under its parent's; extinct branches are forgotten after a while, and
 long-dead ancestors with a single line below them are folded away.
+
+**Biting.** A cluster that runs `bite` may take one piece of a neighbour
+of another lineage, for a little energy: a small cluster or a small
+branch (three particles or fewer) whole, or else just the tip of a
+bigger one, so size is armour. Most pieces are digested: they fall apart
+into loose particles, hot for a moment, and their energy feeds the
+biter. Now and then an intact branch is grafted onto the biter whole,
+code and all, taking its lineage, like picking up a plasmid. A bite
+where a link holds a cell cuts the tether instead.
+
+**Colonies.** A `link` particle holds whole cells on long soft tethers
+(rest length 50, against 11 for a bond). Each cell keeps its own
+membrane, the tethers are drawn as faint lines, a soft glow covers each
+colony, and energy seeps along tethers as along bonds. A link of links
+makes a colony of colonies, with a bigger, fainter glow round it. When
+a copy is done, its daughter sometimes stays tethered to its parent by
+a new link (a loose link near them, or a loose particle turned into
+one), as often as the `:stay` metadata on the program's root says;
+copies drift `:stay`, so how colonial a lineage is can evolve. The
+`twins` seed starts as a colony of a feeder and a swimmer. Links also
+come together by chance, since a few loose particles are links.
 
 **Tree** opens the family tree: time runs left to right, each line is
 one cell from its birth to now (or to when it was last seen), copies

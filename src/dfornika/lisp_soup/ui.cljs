@@ -542,6 +542,19 @@
     lineage, and a copy carries it on a generation further; tap a
     cluster to see its lineage and, for a recent copy, its parent's
     code."]
+   [:p "A " [:code "bite"] " takes one piece of a neighbour of another
+    lineage: a small cluster or a small branch whole, or just the tip of
+    a big one, so size is armour. Most pieces are digested, falling apart
+    into loose particles (a red snap) and feeding the biter; now and then
+    an intact branch is grafted on whole, code and all (a green one)."]
+   [:p "A " [:code "link"] " holds whole cells on long soft tethers, as a
+    colony: each cell keeps its own membrane, a soft glow covers the
+    colony, and energy flows along the tethers. A link of links makes a
+    colony of colonies. When a copy is done, its daughter sometimes stays
+    tethered to its parent by a new link, as often as the "
+    [:code ":stay"] " on the program's root says; copies drift it, so
+    colonies can evolve. Biting where a link holds a cell cuts the
+    tether."]
    [:p "Cells draws each cluster of three or more as one soft cell with
     an opal rim; a reaction makes nearby cells swell for a moment."]
    [:p "Tap a cluster to read its code."]])
@@ -564,7 +577,7 @@
 
 (defn- chem-stats-line []
   (when-let [{:keys [particles bonds clusters loose biggest formed broken reacted
-                     copies lineages max-gen tick]} @state/chem-stats]
+                     copies bitten grafted lineages max-gen tick]} @state/chem-stats]
     [:div.stats
      [:span particles " particles"]
      [:span bonds " bonds"]
@@ -575,6 +588,8 @@
      [:span broken " broken"]
      [:span reacted " reactions"]
      [:span copies " copies"]
+     (when (pos? bitten) [:span bitten " bitten"])
+     (when (pos? grafted) [:span grafted " grafted"])
      [:span lineages " lineages"]
      (when (pos? max-gen) [:span "generation " max-gen])
      [:span (fmt (/ tick 60) 0) " s"]]))

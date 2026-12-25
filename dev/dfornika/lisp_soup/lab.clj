@@ -20,6 +20,25 @@
      :programs (count (distinct (map #(pr-str (chem/program w %)) big)))
      :max-gen (reduce max 0 (seq (:gen w)))}))
 
+(defn colonies
+  "Colonies (clusters holding two or more cells of 2+ on links), the
+  biggest by cells, hunters (clusters of 3+ with a bite in them) and
+  others of 3+."
+  [w]
+  (let [n (:n w) ^ints parent (:parent w) ^ints kind (:kind w)
+        lk (.indexOf ^java.util.List chem/kinds 'link)
+        bk (.indexOf ^java.util.List chem/kinds 'bite)
+        roots (chem/cluster-roots n parent)
+        cells (chem/cell-roots n parent kind)
+        csize (frequencies (seq cells))
+        by-cluster (group-by #(aget roots %) (range n))
+        big (filter (fn [[_ ms]] (>= (count ms) 3)) by-cluster)
+        ncells (fn [ms] (count (filter #(and (= % (aget cells %)) (>= (csize % 0) 2)) ms)))
+        cols (keep (fn [[_ ms]] (let [k (ncells ms)] (when (>= k 2) k))) big)
+        hunters (count (filter (fn [[_ ms]] (some #(= bk (aget kind %)) ms)) big))]
+    {:colonies (count cols) :most-cells (reduce max 0 cols)
+     :hunters hunters :others (- (count big) hunters)}))
+
 (defn report [w]
   (let [{:keys [tick bonds clusters loose biggest formed broken energy acts reacted]} (chem/stats w)
         n (:n w)
@@ -27,7 +46,9 @@
     (println (format "tick %6d  bonds %4d  loose %4d  biggest %4d  reacted %5d  speed %.2f  energy %.2f  copies %4d  dividing %3d  tree %4d  %s"
                      tick bonds loose biggest (or reacted 0) speed energy (:copies w 0)
                      (count (chem/dividing w)) (count (:births w))
-                     (pr-str (lineages w))))))
+                     (pr-str (lineages w))))
+    (println (format "             bitten %5d  grafted %4d  cut %4d  %s"
+                     (:bitten w 0) (:grafted w 0) (:cut w 0) (pr-str (colonies w))))))
 
 (defn -main [& [ticks seed overrides]]
   (let [ticks (Long/parseLong (or ticks "3000"))
