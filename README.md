@@ -97,7 +97,7 @@ filter can't be built on a device, the button doesn't show.
 
 **Glow** (on to start with) gives every particle a big faint halo in its
 kind's colour; halos add up where particles crowd, so a clump shines.
-**Bonds** cycles how bonds are drawn: lines, faint, or hidden (they still
+**Bonds** cycles how bonds are drawn: hidden (the default), lines, or faint (they still
 hold; a tapped cluster shows its own bonds either way).
 **Looking around.** Drag to pan (the soup wraps, so you can keep going),
 and pinch or use the mouse wheel to zoom in, up to 10×. **Fit** zooms back
