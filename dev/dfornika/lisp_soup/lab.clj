@@ -10,11 +10,11 @@
             [dfornika.lisp-soup.lang :as lang]))
 
 (defn report [w]
-  (let [{:keys [tick bonds clusters loose biggest formed broken]} (chem/stats w)
+  (let [{:keys [tick bonds clusters loose biggest formed broken energy acts]} (chem/stats w)
         n (:n w)
         speed (/ (reduce + (map #(Math/hypot %1 %2) (:vx w) (:vy w))) n)]
-    (println (format "tick %6d  bonds %4d  clusters %4d  loose %4d  biggest %4d  formed %5d  broken %5d  speed %.2f"
-                     tick bonds clusters loose biggest formed broken speed))))
+    (println (format "tick %6d  bonds %4d  clusters %4d  loose %4d  biggest %4d  formed %5d  broken %5d  speed %.2f  energy %.2f  %s"
+                     tick bonds clusters loose biggest formed broken speed energy (into (sorted-map) acts)))))
 
 (defn -main [& [ticks seed overrides]]
   (let [ticks (Long/parseLong (or ticks "3000"))

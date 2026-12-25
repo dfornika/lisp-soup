@@ -57,3 +57,40 @@
           w3 (chem/set-rule w [:table] t)]
       (is (nil? (:matrix w3)))
       (is (= t (get-in w3 [:rules :table]))))))
+
+(defn- lone
+  "A soup of a few particles with these forms, bonded parent-first as
+  given ([form parent-index]), placed in a row, with no water, no pull
+  and no jostling, so only the code moves them."
+  [parts]
+  (let [n (count parts)
+        w (chem/create 1 1.0 {:world {:particles n :area 400000 :clustered 0.0}
+                              :forces {:strength 0.0 :heat 0.0}
+                              :bonds {:decay 0.0 :fuse 9.0}
+                              :water {:current 0.0}})
+        parent (int-array (map #(or (second %) -1) parts))]
+    (assoc w
+           :forms (mapv first parts)
+           :kind (int-array (map #(chem/kind-of (first %)) parts))
+           :parent parent
+           :children (reduce (fn [ch [i [_ p]]] (if p (update ch p conj i) ch))
+                             (vec (repeat n [])) (map-indexed vector parts))
+           :x (double-array (map #(+ 300.0 (* 11 %)) (range n)))
+           :y (double-array n 300.0))))
+
+(deftest code-runs
+  (testing "a swimming chain moves toward its head"
+    (let [w  (lone [['(do) nil] ['(swim 9) 0] ['(swim 9) 1]])
+          w2 (chem/run w 60)
+          cx (fn [w] (/ (reduce + (:x w)) 3))]
+      ;; the head (particle 0) is at the small-x end of the row
+      (is (< (cx w2) (- (cx w) 5)))
+      (is (< (aget (:energy w2) 1) 3.0) "swimming costs energy")
+      (is (pos? (get-in w2 [:acts "swim"])))))
+  (testing "eating in the light gains energy"
+    (let [w  (lone [['(eat) nil]])
+          w2 (chem/run w 100)]
+      (is (> (aget (:energy w2) 0) 3.0))))
+  (testing "glow shines"
+    (let [w2 (chem/step (lone [['(glow 9) nil]]))]
+      (is (> (aget (:glow w2) 0) 0.5)))))

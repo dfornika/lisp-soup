@@ -23,7 +23,16 @@ water carries everything, so currents stretch and tear clusters.
 
 Bonds nest, so every cluster reads as a program: a particle's bonded
 children are the lists inside its list. Tap a cluster to read its code.
-Nothing runs the code yet; that's the next layer.
+
+**Clusters run their code**, a dozen steps a tick, and each action happens
+at the particle that holds it: `swim` pushes that particle toward the
+cluster's head and sets it waving side to side, `turn` leans it, `eat`
+turns the light where it sits (the warm patches drifting about) into
+energy, `glow` makes it shine and `stir` swirls the water. Swimming costs
+energy, which seeps along bonds, so a cluster swims on what its eaters
+catch. The water drags harder across a bond than along it, so a waving
+chain glides along its length like an eel. `copy`, `bud`, `share` and
+`bite` do nothing yet.
 
 **Tune** opens sliders for the table's strength, how far particles
 reach, how much a bond holds and the current, plus **New table** for a

@@ -81,6 +81,7 @@
              (let [^js stage (.-stage app)
                    world-layer (pixi/Container.)
                    bg     (pixi/Graphics.)
+                   light  (pixi/Container.)
                    motes  (pixi/Container.)
                    bonds  (pixi/Graphics.)
                    dots   (pixi/Container.)
@@ -89,15 +90,16 @@
                    tex    (glow-texture)]
                (set! (.-blendMode motes) "add")
                (set! (.-blendMode dots) "add")
+               (set! (.-blendMode light) "add")
                (set! (.-blendMode bonds) "add")
-               (doseq [c [bg motes bonds dots ring]] (.addChild world-layer c))
+               (doseq [c [bg light motes bonds dots ring]] (.addChild world-layer c))
                (.addChild stage world-layer)
                ;; nothing drawn outside the world's edges
                (.addChild stage mask)
                (set! (.-mask world-layer) mask)
                (reset! !pixi {:app       app
                               :texture   tex
-                              :layers    {:world world-layer :bg bg :mask mask
+                              :layers    {:world world-layer :bg bg :mask mask :light light
                                           :motes motes :ring ring
                                           :bonds bonds :dots dots}
                               :motes     nil
@@ -232,6 +234,28 @@
 ;; ---------------------------------------------------------------------
 ;; Chemistry
 
+(defn- draw-light!
+  "The light patches as soft warm glows, drawn at every copy across the
+  wrap so they fade in at the edges."
+  [cw]
+  (let [{:keys [layers texture]} @!pixi
+        ^js layer (:light layers)
+        patches (chem/light-patches cw)
+        need    (* 9 (count patches))]
+    (while (< (.-length (.-children layer)) need)
+      (let [^js s (pixi/Sprite. texture)]
+        (.set (.-anchor s) 0.5)
+        (set! (.-tint s) 0xffe9b0)
+        (.addChild layer s)))
+    (let [kids (.-children layer)]
+      (doseq [[pi {:keys [x y r s]}] (map-indexed vector patches)
+              [k [dx dy]] (map-indexed vector (for [dx [-1 0 1] dy [-1 0 1]] [dx dy]))]
+        (let [^js sp (aget kids (+ (* 9 pi) k))
+              sc (/ (* 2.6 r) 64)]
+          (.set (.-position sp) (+ x (* dx (:w cw))) (+ y (* dy (:h cw))))
+          (.set (.-scale sp) sc sc)
+          (set! (.-alpha sp) (* 0.12 s)))))))
+
 (def ^:private kind-tints
   (mapv #(palette/hsl->rgb % 0.85 0.62) chem/kind-hues))
 
@@ -243,7 +267,7 @@
         ^js layer (:dots layers)
         ^js g (:bonds layers)
         ^js ring (:ring layers)
-        {:keys [n w h ^ints kind ^ints parent]} cw
+        {:keys [n w h ^ints kind ^ints parent ^doubles glow]} cw
         ^doubles xs (:x cw) ^doubles ys (:y cw)
         kids (.-children layer)]
     ;; one sprite per particle, kept from frame to frame
@@ -262,6 +286,10 @@
               ^js s (aget kids i)]
           (aset px i x) (aset py i y)
           (.set (.-position s) x y)
+          ;; a glowing particle shines bigger
+          (let [g (if glow (aget glow i) 0)
+                sc (* 0.16 (+ 1 (* 1.6 g)))]
+            (.set (.-scale s) sc sc))
           (set! (.-tint s) (nth kind-tints (aget kind i)))))
       (.clear g)
       (dotimes [j n]
@@ -296,6 +324,7 @@
             (-> bg (.clear) (.rect x0 y0 vw vh) (.fill #js {:color 0x070812}))
             (-> mask (.clear) (.rect x0 y0 vw vh) (.fill #js {:color 0xffffff}))
             (swap! !pixi assoc :area area)))
+        (draw-light! cw)
         (move-motes! cw steps v)
         (draw-chem! cw v picked)))))
 
